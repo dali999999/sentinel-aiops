@@ -8,3 +8,9 @@ variable "environment" {
   type        = string
   default     = "dev"
 }
+
+variable "region" {
+  description = "Région OVH de l'environnement."
+  type        = string
+  default     = "GRA11"
+}
