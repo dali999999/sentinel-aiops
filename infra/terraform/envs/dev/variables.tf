@@ -14,3 +14,15 @@ variable "region" {
   type        = string
   default     = "GRA11"
 }
+
+variable "kubernetes_version" {
+  description = "Version de Kubernetes. null = dernière proposée par OVH."
+  type        = string
+  default     = null
+}
+
+variable "admin_cidrs" {
+  description = "Vos IP autorisées sur l'API Kubernetes (passées par -var au moment du plan)."
+  type        = list(string)
+  default     = []
+}
