@@ -1,0 +1,13 @@
+# Secrets : ne jamais commiter
+.env
+.env.*
+!.env.example
+.venv/
+.venv/
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+*.tfvars
+!*.tfvars.example
