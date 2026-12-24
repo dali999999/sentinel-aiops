@@ -1,0 +1,69 @@
+# =============================================================================
+# Sentinel : commandes du quotidien.  Usage : make <cible>   (make help)
+# Prérequis : avoir chargé l'environnement (source .env) dans le terminal.
+# =============================================================================
+
+# Les lignes de commande commencent par ">" au lieu d'une tabulation
+# (évite les erreurs quand le fichier est copié-collé).
+.RECIPEPREFIX = >
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+ENV     ?= dev
+TF_DIR  := infra/terraform/envs/$(ENV)
+KUBECFG := $(HOME)/.kube/sentinel-$(ENV).yaml
+
+# Détecte votre IP publique et prépare l'argument Terraform (échoue si vide)
+MY_IP_VAR = ip=$$(curl -s --max-time 5 https://ifconfig.me); \
+  [[ "$$ip" =~ ^[0-9]+(\.[0-9]+){3}$$ ]] || { echo "❌ IP publique non détectée"; exit 1; }; \
+  echo ">> IP d'administration : $$ip"; \
+  ipvar='admin_cidrs=["'"$$ip"'/32"]'
+
+.PHONY: help check-env init plan up kubeconfig smoke down status orphans
+
+help: ## Affiche cette aide
+> @grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}'
+
+check-env:
+> @for v in OVH_CLIENT_ID OVH_CLIENT_SECRET TF_VAR_service_name AWS_ACCESS_KEY_ID; do \
+>   [ -n "$${!v}" ] || { echo "❌ $$v absent : lancez d'abord 'source .env'"; exit 1; }; \
+> done
+
+init: check-env
+> @terraform -chdir=$(TF_DIR) init -input=false -backend-config=backend.hcl > /dev/null
+> @echo "✅ Terraform initialisé ($(ENV))"
+
+plan: init ## Affiche ce qui serait créé ou modifié
+> @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) plan -var="$$ipvar"
+
+up: init ## Crée l'environnement complet (~15 min), puis écrit le kubeconfig
+> @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) apply -var="$$ipvar"
+> @$(MAKE) --no-print-directory kubeconfig
+
+kubeconfig: ## Écrit le kubeconfig du cluster dans ~/.kube
+> @mkdir -p $(dir $(KUBECFG))
+> @terraform -chdir=$(TF_DIR) output -raw kubeconfig > $(KUBECFG)
+> @chmod 600 $(KUBECFG)
+> @echo "✅ kubeconfig écrit. Pour l'utiliser :  export KUBECONFIG=$(KUBECFG)"
+
+smoke: ## Vérifie le cluster : nœuds, téléchargement d'image, IP de sortie
+> @export KUBECONFIG=$(KUBECFG); \
+> echo "== Nœuds"; kubectl get nodes -o wide || exit 1; \
+> echo "== IP de sortie vue depuis un pod"; \
+> pod_ip=$$(kubectl run egress-test --rm -i --quiet --restart=Never --image=curlimages/curl -- -s --max-time 20 https://ifconfig.me); \
+> gw_ip=$$(terraform -chdir=$(TF_DIR) output -raw egress_ip); \
+> echo "   pod     : $$pod_ip"; echo "   gateway : $$gw_ip"; \
+> [ "$$pod_ip" = "$$gw_ip" ] && echo "✅ La sortie passe par la Gateway" \
+>   || { echo "❌ IP différentes"; exit 1; }
+
+down: init ## Nettoie ce que Kubernetes a créé, détruit tout, vérifie les oublis
+> @./scripts/pre-destroy.sh $(TF_DIR)
+> @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) destroy -var="$$ipvar"
+> @rm -f $(KUBECFG)
+> @python3 scripts/check-orphans.py
+
+status: init ## Liste les ressources gérées (doit être vide le soir)
+> @terraform -chdir=$(TF_DIR) state list | grep . || echo "(aucune ressource)"
+
+orphans: check-env ## Vérifie chez OVH qu'aucune ressource payante n'a été oubliée
+> @python3 scripts/check-orphans.py

@@ -12,3 +12,7 @@ tfplan
 *.tfvars
 !*.tfvars.example
 backend.hcl
+
+# Python
+__pycache__/
+*.pyc
