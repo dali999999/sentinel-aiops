@@ -1,0 +1,10 @@
+# Configuration commune aux services (sans secret)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-config
+data:
+  LOG_LEVEL: INFO
+  CATALOG_URL: http://catalog:8000
+  ORDERS_URL: http://orders:8000
+  PAYMENT_URL: http://payment:8000

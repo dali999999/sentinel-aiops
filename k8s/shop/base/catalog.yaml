@@ -1,0 +1,92 @@
+# Service catalog : produits et stock
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog
+  labels:
+    app.kubernetes.io/name: catalog
+spec:
+  selector:
+    app.kubernetes.io/name: catalog
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  labels:
+    app.kubernetes.io/name: catalog
+    app.kubernetes.io/component: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/version: "1.0.0"
+    spec:
+      automountServiceAccountToken: false   # le service n'appelle pas l'API Kubernetes
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: catalog
+          image: sentinel/catalog:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: shop-config
+          env:
+            - name: SERVICE_NAME
+              value: catalog
+            - name: SERVICE_VERSION       # lue dans le label : une seule source de vérité
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['app.kubernetes.io/version']
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: { name: shop-secrets, key: ADMIN_TOKEN }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: shop-secrets, key: CATALOG_DB_PASSWORD }
+            - name: DATABASE_URL          # $(DB_PASSWORD) : remplacé par Kubernetes
+              value: postgresql://catalog:$(DB_PASSWORD)@postgres:5432/catalog
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }   # pas de limite CPU (voir 3d)
+          startupProbe:                   # jusqu'à 150 s pour démarrer
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:                  # bloqué -> redémarré
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:                 # pas prêt -> retiré du Service
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
