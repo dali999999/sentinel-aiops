@@ -15,6 +15,7 @@ class Faults:
     latency_ms: int = 0            # délai ajouté à chaque requête
     memory_leak: bool = False      # consomme de la mémoire sans la libérer
     memory_leak_mb_per_s: int = 10 # vitesse de la fuite
+    db_slow_ms: int = 0            # durée ajoutée à chaque accès à la base
 
     @classmethod
     def from_env(cls) -> "Faults":
@@ -23,13 +24,14 @@ class Faults:
             latency_ms=int(os.getenv("FAULT_LATENCY_MS", "0")),
             memory_leak=_bool("FAULT_MEMORY_LEAK"),
             memory_leak_mb_per_s=int(os.getenv("FAULT_MEMORY_LEAK_MB_PER_S", "10")),
+            db_slow_ms=int(os.getenv("FAULT_DB_SLOW_MS", "0")),
         )
 
     def validate(self) -> None:
         if not 0.0 <= self.error_rate <= 1.0:
             raise ValueError("error_rate doit être entre 0 et 1")
-        if self.latency_ms < 0 or self.memory_leak_mb_per_s < 0:
-            raise ValueError("latency_ms et memory_leak_mb_per_s doivent être positifs")
+        if min(self.latency_ms, self.memory_leak_mb_per_s, self.db_slow_ms) < 0:
+            raise ValueError("latency_ms, memory_leak_mb_per_s et db_slow_ms doivent être positifs")
 
 
 @dataclass

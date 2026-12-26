@@ -22,6 +22,7 @@ def publish_state(settings: Settings) -> None:
     FAULT_ACTIVE.labels(s, "error_rate").set(f.error_rate)
     FAULT_ACTIVE.labels(s, "latency_ms").set(f.latency_ms)
     FAULT_ACTIVE.labels(s, "memory_leak").set(1 if f.memory_leak else 0)
+    FAULT_ACTIVE.labels(s, "db_slow_ms").set(f.db_slow_ms)
 
 
 def faults_middleware(settings: Settings):

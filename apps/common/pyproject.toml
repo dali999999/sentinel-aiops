@@ -19,6 +19,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+db = [
+  "psycopg[binary]==3.3.11",
+  "psycopg-pool==3.3.4",
+  "opentelemetry-instrumentation-psycopg==0.67b2",
+]
 test = ["pytest==9.2.0"]
 
 [tool.setuptools.packages.find]
