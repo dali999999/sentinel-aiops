@@ -119,3 +119,24 @@ push: ## Publie les images de la boutique sur GHCR
 >   done; \
 > done
 > @echo "✅ Images publiées sur $(REGISTRY)"
+
+# --- Boutique sur le cluster OVH ------------------------------------------------
+
+OVH_OVERLAY := k8s/shop/overlays/ovh
+
+.PHONY: secrets deploy
+
+secrets: ## Génère les secrets de la boutique pour OVH (une seule fois, hors Git)
+> @f=$(OVH_OVERLAY)/secrets.env; \
+> if [ -f $$f ]; then echo "ℹ️  $$f existe déjà : conservé"; else \
+>   umask 077; for k in POSTGRES_PASSWORD CATALOG_DB_PASSWORD ORDERS_DB_PASSWORD ADMIN_TOKEN; do \
+>     echo "$$k=$$(openssl rand -hex 16)"; \
+>   done > $$f; echo "✅ $$f généré (ignoré par Git)"; \
+> fi
+
+deploy: secrets ## Déploie la boutique sur le cluster OVH et attend qu'elle soit prête
+> kubectl --kubeconfig $(KUBECFG) apply -k $(OVH_OVERLAY)
+> @for r in statefulset/postgres deploy/catalog deploy/payment deploy/orders deploy/frontend; do \
+>   kubectl --kubeconfig $(KUBECFG) -n shop rollout status $$r --timeout=600s || exit 1; \
+> done
+> @kubectl --kubeconfig $(KUBECFG) -n shop get pods -o wide

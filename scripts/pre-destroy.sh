@@ -32,6 +32,9 @@ kubectl get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.
     [ -n "$ns" ] && kubectl delete svc -n "$ns" "$name" --wait=true --timeout=300s
   done
 
+echo "== Arrêt des StatefulSets (sinon leurs disques restent protégés)"
+kubectl delete statefulset -A --all --wait=true --timeout=300s || true
+
 echo "== Suppression des PersistentVolumeClaims"
 kubectl delete pvc -A --all --wait=true --timeout=300s || true
 
@@ -41,4 +44,8 @@ for _ in $(seq 1 30); do
   sleep 10
 done
 
+left=$(kubectl get pv --no-headers 2>/dev/null | wc -l)
+if [ "$left" -gt 0 ]; then
+  echo "⚠️  $left volume(s) encore présent(s) : vérifiez avec 'make orphans' après la destruction."
+fi
 echo "✅ Nettoyage terminé"

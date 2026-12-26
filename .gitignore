@@ -17,3 +17,6 @@ backend.hcl
 __pycache__/
 *.pyc
 *.egg-info/
+
+# Secrets générés pour OVH (make secrets)
+secrets.env

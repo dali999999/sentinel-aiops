@@ -1,0 +1,36 @@
+# Variante OVH (cluster MKS) :  make deploy
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: shop
+
+resources:
+  - ../../base
+
+# Images publiées sur GHCR (l'étiquette de version vient de la base)
+images:
+  - name: sentinel/catalog
+    newName: ghcr.io/dali999999/sentinel-catalog
+  - name: sentinel/orders
+    newName: ghcr.io/dali999999/sentinel-orders
+  - name: sentinel/payment
+    newName: ghcr.io/dali999999/sentinel-payment
+  - name: sentinel/frontend
+    newName: ghcr.io/dali999999/sentinel-frontend
+
+# 2 copies par service : la boutique survit à la perte d'un pod ou d'un nœud
+replicas:
+  - name: catalog
+    count: 2
+  - name: orders
+    count: 2
+  - name: payment
+    count: 2
+  - name: frontend
+    count: 2
+
+# Secrets générés aléatoirement sur le poste (make secrets), JAMAIS dans Git
+secretGenerator:
+  - name: shop-secrets
+    envs:
+      - secrets.env
