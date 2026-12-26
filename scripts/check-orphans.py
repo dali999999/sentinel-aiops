@@ -2,16 +2,20 @@
 """Vérifie qu'aucune ressource payante ne reste dans le projet OVH.
 
 À lancer après `make down`. Seul le bucket du state doit rester.
+Les suppressions OVH sont asynchrones (un cluster met quelques minutes à
+disparaître) : en cas d'écart, on revérifie avant de conclure.
 Code de sortie 1 si une ressource oubliée est trouvée.
 """
 import os
 import sys
+import time
 
 import ovh
 
 REGION = os.environ.get("SENTINEL_REGION", "GRA11")
 # Préfixe des ressources gérées par ce projet (les autres sont ignorées)
 PREFIX = "sentinel-"
+RETRIES, WAIT_S = 6, 30  # jusqu'à 3 minutes d'attente au total
 
 c = ovh.Client(
     endpoint=os.environ["OVH_ENDPOINT"],
@@ -31,23 +35,40 @@ CHECKS = [
     ("Buckets", f"/v2/publicCloud/project/{pid}/storage/object/bucket", 1),
 ]
 
-orphans = 0
-print("== Ressources restantes dans le projet")
-for name, path, expected in CHECKS:
-    try:
-        items = c.get(path)
-        # Pour les ressources v2 nommées, on ne compte que les nôtres
-        if items and isinstance(items[0], dict) and "currentState" in items[0]:
-            items = [i for i in items
-                     if ((i.get("currentState") or {}).get("name") or "").startswith(PREFIX)]
-        n = len(items)
-    except ovh.exceptions.APIError as e:
-        print(f"ℹ️  {name:22} : vérification impossible ({str(e).splitlines()[0]})")
-        continue
-    ok = n == expected
-    orphans += 0 if ok else 1
-    print(f"{'✅' if ok else '⚠️ '} {name:22} : {n} (attendu : {expected})")
 
+def count(path: str) -> int:
+    items = c.get(path)
+    # Pour les ressources v2 nommées, on ne compte que les nôtres
+    if items and isinstance(items[0], dict) and "currentState" in items[0]:
+        items = [i for i in items
+                 if ((i.get("currentState") or {}).get("name") or "").startswith(PREFIX)]
+    return len(items)
+
+
+def run_checks() -> tuple[int, list[str]]:
+    orphans, lines = 0, []
+    for name, path, expected in CHECKS:
+        try:
+            n = count(path)
+        except ovh.exceptions.APIError as e:
+            lines.append(f"ℹ️  {name:22} : vérification impossible ({str(e).splitlines()[0]})")
+            continue
+        ok = n == expected
+        orphans += 0 if ok else 1
+        lines.append(f"{'✅' if ok else '⚠️ '} {name:22} : {n} (attendu : {expected})")
+    return orphans, lines
+
+
+for attempt in range(1, RETRIES + 1):
+    orphans, lines = run_checks()
+    if orphans == 0 or attempt == RETRIES:
+        break
+    print(f"⏳ {orphans} écart(s), sans doute des suppressions encore en cours : "
+          f"nouvelle vérification dans {WAIT_S} s ({attempt}/{RETRIES - 1})")
+    time.sleep(WAIT_S)
+
+print("== Ressources restantes dans le projet")
+print("\n".join(lines))
 if orphans:
     print("⚠️  Des ressources restent : vérifiez-les dans l'espace client OVH.")
     sys.exit(1)
