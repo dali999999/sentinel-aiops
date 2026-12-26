@@ -74,8 +74,9 @@ KIND_CLUSTER := sentinel
 # Version de la boutique : une seule source de vérité, le fichier apps/VERSION
 SHOP_VERSION ?= $(shell cat apps/VERSION)
 SHOP_IMAGES  := catalog orders payment frontend
+REGISTRY     ?= ghcr.io/dali999999
 
-.PHONY: local-up local-down images local-load local-deploy
+.PHONY: local-up local-down images local-load local-deploy push
 
 local-up: ## Crée le cluster kind local (gratuit, ~3-4 min)
 > @if kind get clusters 2>/dev/null | grep -qx $(KIND_CLUSTER); then \
@@ -105,3 +106,16 @@ local-deploy: ## Déploie la boutique dans kind et attend qu'elle soit prête
 >   kubectl --context kind-$(KIND_CLUSTER) -n shop rollout status $$r --timeout=300s || exit 1; \
 > done
 > @kubectl --context kind-$(KIND_CLUSTER) -n shop get pods
+
+push: ## Publie les images de la boutique sur GHCR
+> @for s in $(SHOP_IMAGES); do \
+>   src=sentinel/$$s:$(SHOP_VERSION); dst=$(REGISTRY)/sentinel-$$s:$(SHOP_VERSION); \
+>   echo ">> $$dst"; \
+>   docker tag $$src $$dst || exit 1; \
+>   for try in 1 2 3; do \
+>     docker push --quiet $$dst && break; \
+>     [ $$try -eq 3 ] && exit 1; \
+>     echo "   refus passager de GHCR, nouvel essai dans 5 s ($$try/3)"; sleep 5; \
+>   done; \
+> done
+> @echo "✅ Images publiées sur $(REGISTRY)"
