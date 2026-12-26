@@ -30,7 +30,7 @@ spec:
       labels:
         app.kubernetes.io/name: catalog
         app.kubernetes.io/component: backend
-        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/version: "1.0.1"
     spec:
       automountServiceAccountToken: false   # le service n'appelle pas l'API Kubernetes
       securityContext:
@@ -41,7 +41,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: catalog
-          image: sentinel/catalog:1.0.0
+          image: sentinel/catalog:1.0.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

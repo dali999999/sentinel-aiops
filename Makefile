@@ -71,10 +71,11 @@ orphans: check-env ## Vérifie chez OVH qu'aucune ressource payante n'a été ou
 # --- Cluster Kubernetes local (kind) -------------------------------------------
 
 KIND_CLUSTER := sentinel
-SHOP_VERSION ?= 1.0.0
+# Version de la boutique : une seule source de vérité, le fichier apps/VERSION
+SHOP_VERSION ?= $(shell cat apps/VERSION)
 SHOP_IMAGES  := catalog orders payment frontend
 
-.PHONY: local-up local-down images local-load
+.PHONY: local-up local-down images local-load local-deploy
 
 local-up: ## Crée le cluster kind local (gratuit, ~3-4 min)
 > @if kind get clusters 2>/dev/null | grep -qx $(KIND_CLUSTER); then \
@@ -89,7 +90,7 @@ local-down: ## Supprime le cluster kind local
 > kind delete cluster --name $(KIND_CLUSTER)
 
 images: ## Construit les images de la boutique (Docker Compose)
-> docker compose -f apps/compose.yaml build
+> SHOP_VERSION=$(SHOP_VERSION) docker compose -f apps/compose.yaml build
 
 local-load: ## Charge les images de la boutique dans kind (PostgreSQL : téléchargé par le nœud)
 > @for img in $(foreach s,$(SHOP_IMAGES),sentinel/$(s):$(SHOP_VERSION)); do \
@@ -97,3 +98,10 @@ local-load: ## Charge les images de la boutique dans kind (PostgreSQL : téléch
 >   kind load docker-image "$$img" --name $(KIND_CLUSTER) || exit 1; \
 > done
 > @echo "✅ Images chargées dans kind"
+
+local-deploy: ## Déploie la boutique dans kind et attend qu'elle soit prête
+> kubectl --context kind-$(KIND_CLUSTER) apply -k k8s/shop/overlays/kind
+> @for r in statefulset/postgres deploy/catalog deploy/payment deploy/orders deploy/frontend; do \
+>   kubectl --context kind-$(KIND_CLUSTER) -n shop rollout status $$r --timeout=300s || exit 1; \
+> done
+> @kubectl --context kind-$(KIND_CLUSTER) -n shop get pods

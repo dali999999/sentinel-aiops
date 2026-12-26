@@ -14,7 +14,7 @@ x-service: &service
     start_period: 15s
 
 x-env: &env
-  SERVICE_VERSION: "1.0.0"
+  SERVICE_VERSION: ${SHOP_VERSION:-dev}   # fourni par le Makefile (apps/VERSION)
   LOG_LEVEL: INFO
   ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin-token}   # local uniquement
 
@@ -36,7 +36,7 @@ services:
 
   catalog:
     <<: *service
-    image: sentinel/catalog:1.0.0
+    image: sentinel/catalog:${SHOP_VERSION:-dev}
     build: { context: ., args: { SERVICE: catalog, EXTRAS: "[db]" } }
     environment:
       <<: *env
@@ -48,7 +48,7 @@ services:
 
   payment:
     <<: *service
-    image: sentinel/payment:1.0.0
+    image: sentinel/payment:${SHOP_VERSION:-dev}
     build: { context: ., args: { SERVICE: payment } }
     environment:
       <<: *env
@@ -57,7 +57,7 @@ services:
 
   orders:
     <<: *service
-    image: sentinel/orders:1.0.0
+    image: sentinel/orders:${SHOP_VERSION:-dev}
     build: { context: ., args: { SERVICE: orders, EXTRAS: "[db]" } }
     environment:
       <<: *env
@@ -74,7 +74,7 @@ services:
 
   frontend:
     <<: *service
-    image: sentinel/frontend:1.0.0
+    image: sentinel/frontend:${SHOP_VERSION:-dev}
     build: { context: ., args: { SERVICE: frontend } }
     environment:
       <<: *env
