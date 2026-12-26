@@ -67,3 +67,33 @@ status: init ## Liste les ressources gérées (doit être vide le soir)
 
 orphans: check-env ## Vérifie chez OVH qu'aucune ressource payante n'a été oubliée
 > @python3 scripts/check-orphans.py
+
+# --- Cluster Kubernetes local (kind) -------------------------------------------
+
+KIND_CLUSTER := sentinel
+SHOP_VERSION ?= 1.0.0
+SHOP_IMAGES  := catalog orders payment frontend
+
+.PHONY: local-up local-down images local-load
+
+local-up: ## Crée le cluster kind local (gratuit, ~3-4 min)
+> @if kind get clusters 2>/dev/null | grep -qx $(KIND_CLUSTER); then \
+>   echo "ℹ️  Le cluster kind '$(KIND_CLUSTER)' existe déjà"; \
+> else \
+>   kind create cluster --config local/kind-config.yaml; \
+> fi
+> @kubectl config use-context kind-$(KIND_CLUSTER) >/dev/null
+> @kubectl get nodes
+
+local-down: ## Supprime le cluster kind local
+> kind delete cluster --name $(KIND_CLUSTER)
+
+images: ## Construit les images de la boutique (Docker Compose)
+> docker compose -f apps/compose.yaml build
+
+local-load: ## Charge les images de la boutique dans kind (PostgreSQL : téléchargé par le nœud)
+> @for img in $(foreach s,$(SHOP_IMAGES),sentinel/$(s):$(SHOP_VERSION)); do \
+>   echo ">> $$img"; \
+>   kind load docker-image "$$img" --name $(KIND_CLUSTER) || exit 1; \
+> done
+> @echo "✅ Images chargées dans kind"

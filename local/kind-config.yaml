@@ -1,0 +1,27 @@
+# Cluster Kubernetes local du projet :  make local-up
+#
+# Adapté à un poste Windows + WSL2 avec disque dur (HDD) :
+#  - délais de démarrage allongés (le control plane met plusieurs minutes) ;
+#  - etcd SANS écriture forcée sur disque (unsafe-no-fsync). Sur ce disque, chaque
+#    écriture forcée prenait ~270 ms et rendait le cluster instable.
+#    ⚠️ Réglage réservé à un cluster local JETABLE : jamais en production.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: sentinel
+nodes:
+  - role: control-plane
+    # Même version mineure que le cluster OVH (1.36) et que kubectl
+    image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        timeouts:
+          controlPlaneComponentHealthCheck: 5m0s
+          kubernetesAPICall: 5m0s
+      - |
+        kind: ClusterConfiguration
+        etcd:
+          local:
+            extraArgs:
+              - name: unsafe-no-fsync
+                value: "true"
