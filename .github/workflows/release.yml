@@ -1,0 +1,150 @@
+# Publication : déclenchée par un tag vX.Y.Z poussé sur un commit de main.
+# 1. construit les 4 images, 2. les scanne (Trivy), 3. les publie sur GHCR,
+# 4. ouvre la PR « déployer vX.Y.Z ». Fusionner cette PR = déployer.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+# Jamais deux publications en même temps, et on n'en annule aucune
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+  TRIVY_VERSION: "v0.77.0"
+
+jobs:
+  prepare:
+    name: Contrôles avant publication
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Version et provenance du tag
+        id: v
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          # Le tag doit pointer sur un commit déjà fusionné dans main (donc passé par la CI)
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Le tag $TAG ne pointe pas sur un commit de main"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version à publier : $version"
+
+  images:
+    name: Image ${{ matrix.service }}
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write # publier sur GHCR avec le jeton automatique
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { service: catalog, extras: "[db]" }
+          - { service: orders, extras: "[db]" }
+          - { service: payment, extras: "" }
+          - { service: frontend, extras: "" }
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/sentinel-${{ matrix.service }}:${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Refuser d'écraser une version déjà publiée
+        run: |
+          if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "::error::$IMAGE existe déjà : une version publiée ne se modifie jamais"; exit 1
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Construire
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps
+          build-args: |
+            SERVICE=${{ matrix.service }}
+            EXTRAS=${{ matrix.extras }}
+          tags: ${{ env.IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      - name: Scanner (bloque sur faille CRITICAL corrigeable)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publier (3 essais, GHCR refuse parfois le premier envoi)
+        run: |
+          for try in 1 2 3; do
+            docker push --quiet "$IMAGE" && exit 0
+            echo "Refus passager de GHCR, nouvel essai dans 5 s ($try/3)"; sleep 5
+          done
+          exit 1
+
+  pull-request:
+    name: PR de déploiement
+    needs: [prepare, images]
+    runs-on: ubuntu-24.04
+    permissions: {} # tout passe par le jeton de la GitHub App
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Jeton temporaire de la GitHub App (1 h)
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+      - name: Mettre à jour la version et les manifests
+        run: |
+          echo "$VERSION" > apps/VERSION
+          for s in catalog orders payment frontend; do
+            sed -i -E \
+              -e "s#(app\.kubernetes\.io/version: )\"[^\"]+\"#\1\"$VERSION\"#" \
+              -e "s#(image: sentinel/$s:).*#\1$VERSION#" \
+              "k8s/shop/base/$s.yaml"
+          done
+          git diff --stat
+      - name: Commit, push et ouverture de la PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          bot_id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${bot_id}+${SLUG}[bot]@users.noreply.github.com"
+          branch="release/v$VERSION"
+          git switch -c "$branch"
+          git commit -am "deploy: v$VERSION"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "déployer v$VERSION" \
+            --body "Images publiées et scannées sur GHCR : \`sentinel-{catalog,orders,payment,frontend}:$VERSION\`.
+
+          Fusionner cette PR met à jour les manifests de \`main\` : c'est le déploiement."
