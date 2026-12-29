@@ -1,0 +1,118 @@
+# Filet de sécurité FinOps : détruit l'environnement dev s'il est resté allumé.
+# Chaque nuit à 7 h (heure de Tunis), ou à la demande (en tapant « detruire »).
+# Mêmes étapes que `make down` : nettoyage Kubernetes, destroy, contrôle des oublis.
+name: nightly-destroy
+
+on:
+  schedule:
+    - cron: "0 6 * * *" # 06:00 UTC = 07:00 à Tunis (UTC+1 toute l'année)
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Tapez detruire pour confirmer la destruction de l'environnement dev"
+        required: true
+
+permissions:
+  contents: read
+
+# Jamais deux Terraform de la CI en même temps (le verrou du state protège aussi du poste)
+concurrency:
+  group: terraform-dev
+  cancel-in-progress: false
+
+jobs:
+  destroy:
+    name: Destruction de l'environnement dev
+    runs-on: ubuntu-24.04
+    environment: finops # identifiants OVH et S3, réservés à la branche main
+    timeout-minutes: 60
+    env:
+      TF_DIR: infra/terraform/envs/dev
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      OVH_ENDPOINT: ovh-eu
+      OVH_CLIENT_ID: ${{ secrets.OVH_CLIENT_ID }}
+      OVH_CLIENT_SECRET: ${{ secrets.OVH_CLIENT_SECRET }}
+      OVH_CLOUD_PROJECT_SERVICE: ${{ vars.OVH_CLOUD_PROJECT_SERVICE }}
+      TF_VAR_service_name: ${{ vars.OVH_CLOUD_PROJECT_SERVICE }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    steps:
+      - name: Confirmation (lancement manuel uniquement)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [ "$CONFIRMATION" != "detruire" ]; then
+            echo "::error::Confirmation incorrecte : rien n'a été détruit"; exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Initialiser Terraform (state partagé, verrouillé)
+        env:
+          TF_BACKEND_HCL: ${{ vars.TF_BACKEND_HCL }}
+        run: |
+          printf '%s\n' "$TF_BACKEND_HCL" > "$TF_DIR/backend.hcl"
+          terraform -chdir="$TF_DIR" init -backend-config=backend.hcl
+
+      - name: Y a-t-il quelque chose à détruire ?
+        id: state
+        run: |
+          n=$(terraform -chdir="$TF_DIR" state list | wc -l)
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+          if [ "$n" -eq 0 ]; then
+            echo "✅ Environnement déjà éteint : rien à faire." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⚠️ $n ressource(s) encore allumée(s) : destruction." | tee -a "$GITHUB_STEP_SUMMARY"
+            terraform -chdir="$TF_DIR" state list | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Autoriser cette machine sur l'API Kubernetes
+        if: steps.state.outputs.count != '0'
+        id: ip
+        run: |
+          ip=$(curl -s --max-time 10 https://ifconfig.me)
+          [[ "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "::error::IP publique non détectée"; exit 1; }
+          echo "ipvar=admin_cidrs=[\"$ip/32\"]" >> "$GITHUB_OUTPUT"
+          # Si le cluster existe encore, on remplace l'IP autorisée par celle de cette machine
+          if grep -q 'ovh_cloud_project_kube\.this' <<<"$(terraform -chdir="$TF_DIR" state list)"; then
+            terraform -chdir="$TF_DIR" apply -auto-approve -lock-timeout=5m \
+              -target='module.mks.ovh_cloud_project_kube_iprestrictions.api' \
+              -var="admin_cidrs=[\"$ip/32\"]"
+          fi
+
+      - name: Nettoyer ce que Kubernetes a créé (Load Balancers, disques)
+        if: steps.state.outputs.count != '0'
+        run: |
+          # La nouvelle restriction d'IP met un peu de temps à s'appliquer
+          kcfg=$(mktemp)
+          if terraform -chdir="$TF_DIR" output -raw kubeconfig > "$kcfg" 2>/dev/null && [ -s "$kcfg" ]; then
+            for _ in $(seq 1 18); do
+              KUBECONFIG="$kcfg" kubectl version --request-timeout=10s >/dev/null 2>&1 && break
+              echo "API Kubernetes pas encore joignable, nouvel essai dans 10 s"; sleep 10
+            done
+          fi
+          rm -f "$kcfg"
+          ./scripts/pre-destroy.sh "$TF_DIR"
+
+      - name: Détruire
+        if: steps.state.outputs.count != '0'
+        env:
+          IPVAR: ${{ steps.ip.outputs.ipvar }}
+        run: terraform -chdir="$TF_DIR" destroy -auto-approve -lock-timeout=5m -var="$IPVAR"
+
+      - name: Vérifier qu'aucune ressource payante n'a été oubliée
+        if: always() && steps.state.outcome == 'success' && steps.state.outputs.count != '0'
+        run: |
+          pip install --quiet ovh==1.2.0
+          python3 scripts/check-orphans.py
