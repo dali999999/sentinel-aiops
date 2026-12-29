@@ -106,6 +106,7 @@ jobs:
     needs: [prepare, images]
     runs-on: ubuntu-24.04
     permissions: {} # tout passe par le jeton de la GitHub App
+    environment: release # seul accès à la clé de l'app, réservé aux tags v*
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
