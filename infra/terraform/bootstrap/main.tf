@@ -36,3 +36,10 @@ resource "ovh_cloud_storage_object_bucket" "tfstate" {
     prevent_destroy = true
   }
 }
+
+# 2e paire de clés S3, réservée à la CI (destruction nocturne).
+# Révocable seule, sans toucher aux clés du poste de travail.
+resource "ovh_cloud_project_user_s3_credential" "ci" {
+  service_name = var.service_name
+  user_id      = ovh_cloud_project_user.tfstate.id
+}
