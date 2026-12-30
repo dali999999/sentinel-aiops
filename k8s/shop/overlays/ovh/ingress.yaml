@@ -5,7 +5,7 @@ kind: Ingress
 metadata:
   name: shop
   annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-staging # passer à letsencrypt-prod une fois validé
+    cert-manager.io/cluster-issuer: letsencrypt-prod # reconnu par les navigateurs (validé d'abord en staging)
 spec:
   ingressClassName: traefik
   tls:
