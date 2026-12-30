@@ -40,6 +40,13 @@ async def orders():
     return relay(await call(http, "GET", f"{ORDERS_URL}/orders"))
 
 
+@app.get("/api/version")
+async def version():
+    """Version déployée (vient de l'étiquette du pod) : permet de suivre un déploiement ou un rollback."""
+    s = app.state.settings
+    return {"service": s.service_name, "version": s.service_version}
+
+
 PAGE = """<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><title>Sentinel Shop</title>
 <style>
@@ -50,6 +57,7 @@ PAGE = """<!doctype html>
 </style></head><body>
 <h1>Sentinel Shop</h1><p>Application de démonstration du projet Sentinel.</p>
 <div id="msg"></div>
+<p id="version" style="color:#888;font-size:.85rem"></p>
 <table><thead><tr><th>Produit</th><th>Prix</th><th>Stock</th><th></th></tr></thead><tbody id="list"></tbody></table>
 <script>
 async function load(){
@@ -70,6 +78,9 @@ async function buy(id){
   load();
 }
 load();
+fetch('/api/version').then(r => r.json()).then(v => {
+  document.getElementById('version').textContent = 'Version déployée : ' + v.version;
+}).catch(() => {});
 </script></body></html>"""
 
 
