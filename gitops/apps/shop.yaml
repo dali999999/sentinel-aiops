@@ -1,0 +1,27 @@
+# La boutique de référence, version OVH. Fusionner une PR « déployer vX.Y.Z » = déployer.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shop
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/dali999999/sentinel-aiops.git
+    targetRevision: main
+    path: k8s/shop/overlays/ovh
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shop
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # Au tout premier démarrage, le type SealedSecret peut ne pas encore exister :
+    # Argo CD réessaie au lieu d'abandonner.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

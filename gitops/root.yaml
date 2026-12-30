@@ -1,0 +1,20 @@
+# Application racine (« app of apps ») : la seule installée à la main, par `make gitops`.
+# Elle surveille gitops/apps/ et crée toutes les autres applications qu'elle y trouve.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/dali999999/sentinel-aiops.git
+    targetRevision: main
+    path: gitops/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true    # une application retirée de Git est retirée du cluster
+      selfHeal: true # une modification manuelle est annulée

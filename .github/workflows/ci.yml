@@ -69,14 +69,21 @@ jobs:
           curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
             | tar xz -C /usr/local/bin kubeconform
       - name: Générer et valider chaque variante
-        # SealedSecret est un type ajouté par Sealed Secrets : pas de schéma officiel à vérifier
+        # Les types ajoutés (SealedSecret, Application d'Argo CD) sont vérifiés
+        # avec les schémas du catalogue communautaire de CRD
+        env:
+          CRD_SCHEMAS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
         run: |
+          check() { kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+                      -schema-location default -schema-location "$CRD_SCHEMAS" "$@"; }
           for overlay in kind ovh; do
             echo "::group::$overlay"
-            kubectl kustomize "k8s/shop/overlays/$overlay" \
-              | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" -skip SealedSecret -
+            kubectl kustomize "k8s/shop/overlays/$overlay" | check -
             echo "::endgroup::"
           done
+          echo "::group::gitops"
+          check gitops/
+          echo "::endgroup::"
 
   security:
     name: Sécurité (secrets et vulnérabilités)
