@@ -131,7 +131,7 @@ SEALED      := $(OVH_OVERLAY)/shop-secrets.sealed.yaml
 SEAL_CERT   := k8s/sealed-secrets-cert.pem
 SEAL_KEY    := $(HOME)/.config/sentinel/sealed-secrets/tls.key
 
-.PHONY: secrets seal seal-check seal-obs
+.PHONY: secrets seal seal-check seal-obs seal-grafana grafana-password
 
 secrets: ## Génère les mots de passe de la boutique (une seule fois, hors Git)
 > @f=$(OVH_OVERLAY)/secrets.env; \
@@ -157,6 +157,20 @@ seal-obs: ## Chiffre les clés S3 de l'observabilité (sorties Terraform bootstr
 > kubectl create secret generic obs-s3 -n observability --from-env-file=$$tmp --dry-run=client -o yaml \
 >   | kubeseal --cert $(SEAL_CERT) --format yaml > k8s/observability/obs-s3.sealed.yaml; \
 > echo "✅ k8s/observability/obs-s3.sealed.yaml écrit (chiffré : peut aller dans Git)"
+
+GRAFANA_PWD := $(HOME)/.config/sentinel/grafana-admin-password
+
+seal-grafana: ## Génère le mot de passe admin de Grafana (une seule fois, hors Git) et le chiffre
+> @set -e; mkdir -p $(dir $(GRAFANA_PWD)); \
+> if [ ! -f $(GRAFANA_PWD) ]; then (umask 077; openssl rand -base64 24 | tr -d '\n' > $(GRAFANA_PWD)); echo "✅ Mot de passe généré : $(GRAFANA_PWD)"; fi; \
+> tmp=$$(mktemp); trap 'rm -f $$tmp' EXIT; \
+> printf 'admin-user=admin\nadmin-password=%s\n' "$$(cat $(GRAFANA_PWD))" > $$tmp; \
+> kubectl create secret generic grafana-admin -n observability --from-env-file=$$tmp --dry-run=client -o yaml \
+>   | kubeseal --cert $(SEAL_CERT) --format yaml > k8s/observability/grafana-admin.sealed.yaml; \
+> echo "✅ k8s/observability/grafana-admin.sealed.yaml écrit (chiffré : peut aller dans Git)"
+
+grafana-password: ## Affiche le mot de passe admin de Grafana (utilisateur : admin)
+> @cat $(GRAFANA_PWD); echo
 
 # --- GitOps : Argo CD et Sealed Secrets -----------------------------------------
 
