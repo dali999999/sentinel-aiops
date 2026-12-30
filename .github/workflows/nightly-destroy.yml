@@ -87,9 +87,14 @@ jobs:
           grep -q 'ovh_cloud_project_kube\.this' <<<"$(terraform -chdir="$TF_DIR" state list)" || exit 0
 
           # 1. On CALCULE d'abord ce que changerait l'ouverture de l'API...
-          terraform -chdir="$TF_DIR" plan -lock-timeout=5m -out=ouverture.tfplan \
-            -target='module.mks.ovh_cloud_project_kube_iprestrictions.api' \
-            -var="admin_cidrs=[\"$ip/32\"]"
+          #    Un échec ici (droit manquant, API OVH indisponible...) ne doit JAMAIS empêcher la destruction.
+          if ! terraform -chdir="$TF_DIR" plan -lock-timeout=5m -out=ouverture.tfplan \
+                 -target='module.mks.ovh_cloud_project_kube_iprestrictions.api' \
+                 -var="admin_cidrs=[\"$ip/32\"]"; then
+            echo "::warning::Ouverture de l'API impossible (voir l'erreur ci-dessus) : destruction sans nettoyage Kubernetes."
+            echo "⚠️ Ouverture de l'API impossible : destruction sans nettoyage Kubernetes. Vérifiez check-orphans." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
           # 2. ...GARDE-FOU : ce plan ne doit contenir QUE des modifications.
           #    Avec -target, Terraform inclut les dépendances : si l'une manque au state,
@@ -106,7 +111,7 @@ jobs:
           fi
 
       - name: Nettoyer ce que Kubernetes a créé (Load Balancers, disques)
-        if: steps.state.outputs.count != '0'
+        if: always() && steps.state.outcome == 'success' && steps.state.outputs.count != '0'
         run: |
           # La nouvelle restriction d'IP met un peu de temps à s'appliquer
           kcfg=$(mktemp)
@@ -120,10 +125,11 @@ jobs:
           ./scripts/pre-destroy.sh "$TF_DIR"
 
       - name: Détruire
-        if: steps.state.outputs.count != '0'
+        if: always() && steps.state.outcome == 'success' && steps.state.outputs.count != '0'
         env:
           IPVAR: ${{ steps.ip.outputs.ipvar }}
-        run: terraform -chdir="$TF_DIR" destroy -auto-approve -lock-timeout=5m -var="$IPVAR"
+        # Si l'IP n'a pas pu être détectée, une adresse de documentation suffit : on détruit tout
+        run: terraform -chdir="$TF_DIR" destroy -auto-approve -lock-timeout=5m -var="${IPVAR:-admin_cidrs=[\"192.0.2.1/32\"]}"
 
       - name: Vérifier qu'aucune ressource payante n'a été oubliée
         if: always() && steps.state.outcome == 'success' && steps.state.outputs.count != '0'
