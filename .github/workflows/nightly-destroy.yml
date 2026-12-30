@@ -84,11 +84,25 @@ jobs:
           ip=$(curl -s --max-time 10 https://ifconfig.me)
           [[ "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "::error::IP publique non détectée"; exit 1; }
           echo "ipvar=admin_cidrs=[\"$ip/32\"]" >> "$GITHUB_OUTPUT"
-          # Si le cluster existe encore, on remplace l'IP autorisée par celle de cette machine
-          if grep -q 'ovh_cloud_project_kube\.this' <<<"$(terraform -chdir="$TF_DIR" state list)"; then
-            terraform -chdir="$TF_DIR" apply -auto-approve -lock-timeout=5m \
-              -target='module.mks.ovh_cloud_project_kube_iprestrictions.api' \
-              -var="admin_cidrs=[\"$ip/32\"]"
+          grep -q 'ovh_cloud_project_kube\.this' <<<"$(terraform -chdir="$TF_DIR" state list)" || exit 0
+
+          # 1. On CALCULE d'abord ce que changerait l'ouverture de l'API...
+          terraform -chdir="$TF_DIR" plan -lock-timeout=5m -out=ouverture.tfplan \
+            -target='module.mks.ovh_cloud_project_kube_iprestrictions.api' \
+            -var="admin_cidrs=[\"$ip/32\"]"
+
+          # 2. ...GARDE-FOU : ce plan ne doit contenir QUE des modifications.
+          #    Avec -target, Terraform inclut les dépendances : si l'une manque au state,
+          #    il voudrait la RECRÉER. Dans un workflow de destruction, c'est interdit.
+          if terraform -chdir="$TF_DIR" show -json ouverture.tfplan \
+               | jq -e '[.resource_changes[]?.change.actions[]] | all(. == "update" or . == "no-op" or . == "read")' >/dev/null; then
+            terraform -chdir="$TF_DIR" apply -lock-timeout=5m ouverture.tfplan
+          else
+            echo "::warning::Ouverture de l'API annulée : le plan contenait des créations ou des suppressions."
+            echo "⚠️ Ouverture de l'API annulée par le garde-fou (plan non sûr) : destruction sans nettoyage Kubernetes." >> "$GITHUB_STEP_SUMMARY"
+            terraform -chdir="$TF_DIR" show -no-color ouverture.tfplan | grep -E '^  # ' || true
+            # On ne bloque PAS la destruction : un cluster oublié coûte plus cher qu'un nettoyage incomplet,
+            # et check-orphans signalera tout reste éventuel.
           fi
 
       - name: Nettoyer ce que Kubernetes a créé (Load Balancers, disques)
