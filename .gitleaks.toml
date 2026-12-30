@@ -1,0 +1,12 @@
+# Configuration Gitleaks : les règles par défaut, plus une exception étroite.
+[extend]
+useDefault = true
+
+# Les valeurs d'un SealedSecret sont chiffrées (RSA + AES) : elles ont l'air de secrets
+# mais sont illisibles sans la clé privée du cluster. On ne les ignore que si les deux
+# conditions sont vraies : fichier *.sealed.yaml ET valeur au format chiffré (« Ag… », longue).
+[[allowlists]]
+description = "Valeurs chiffrées des SealedSecrets"
+condition = "AND"
+paths = ['''\.sealed\.yaml$''']
+regexes = ['''^Ag[A-Za-z0-9+/]{300,}={0,2}$''']
