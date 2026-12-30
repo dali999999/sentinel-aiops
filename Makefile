@@ -40,6 +40,7 @@ up: init ## Crée l'environnement complet (~20 min) : infrastructure, puis Argo 
 > @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) apply -var="$$ipvar"
 > @$(MAKE) --no-print-directory kubeconfig
 > @$(MAKE) --no-print-directory gitops
+> @$(MAKE) --no-print-directory dns
 
 kubeconfig: ## Écrit le kubeconfig du cluster dans ~/.kube
 > @mkdir -p $(dir $(KUBECFG))
@@ -156,7 +157,7 @@ ARGOCD_COMMIT  := 803c55c4f03d8800ec228b9c24dd302c23df2ec1
 ARGOCD_SHA256  := d66136c93d0bb5af563e5dc784dfdf1276e13a2e2dbcd559454c84ebebcfbb04
 ARGOCD_URL     := https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_COMMIT)/manifests/install.yaml
 
-.PHONY: gitops argocd-ui
+.PHONY: gitops argocd-ui dns
 
 gitops: ## Injecte la clé Sealed Secrets, installe Argo CD, puis l'application racine
 > @export KUBECONFIG=$(KUBECFG); set -e; \
@@ -183,3 +184,17 @@ argocd-ui: ## Ouvre l'interface Argo CD sur https://localhost:8443 (Ctrl+C pour 
 > echo "Mot de passe : $$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"; \
 > echo "Adresse : https://localhost:8443  (certificat auto-signé : accepter l'avertissement)"; \
 > kubectl -n argocd port-forward svc/argocd-server 8443:443
+
+dns: ## Fait pointer <domaine>.duckdns.org vers l'IP publique du Load Balancer de Traefik
+> @[ -n "$$DUCKDNS_DOMAIN" ] && [ -n "$$DUCKDNS_TOKEN" ] || { echo "❌ DUCKDNS_DOMAIN/DUCKDNS_TOKEN absents : source .env"; exit 1; }; \
+> export KUBECONFIG=$(KUBECFG); \
+> echo "== Attente de l'IP publique du Load Balancer (création chez OVH : 2 à 5 min)"; \
+> for i in $$(seq 1 60); do \
+>   ip=$$(kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null); \
+>   [ -n "$$ip" ] && break; sleep 10; \
+> done; \
+> [ -n "$$ip" ] || { echo "❌ Pas d'IP publique après 10 min"; exit 1; }; \
+> r=$$(curl -sS "https://www.duckdns.org/update?domains=$$DUCKDNS_DOMAIN&token=$$DUCKDNS_TOKEN&ip=$$ip"); \
+> [ "$$r" = "OK" ] || { echo "❌ DuckDNS a répondu : $$r"; exit 1; }; \
+> echo "✅ $$DUCKDNS_DOMAIN.duckdns.org → $$ip"; \
+> echo "   Boutique : https://shop.$$DUCKDNS_DOMAIN.duckdns.org (certificat : 1 à 3 min)"

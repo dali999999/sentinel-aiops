@@ -1,0 +1,37 @@
+# Traefik : point d'entrée unique (Ingress), derrière UN SEUL Load Balancer OVH.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: 43.4.0 # Traefik v3.8.3
+    helm:
+      valuesObject:
+        service:
+          annotations:
+            loadbalancer.ovhcloud.com/flavor: small # le plus petit Load Balancer (offre MKS Free)
+        ports:
+          web:
+            allowACMEByPass: true # le défi Let's Encrypt (HTTP-01) n'est pas redirigé
+            http:
+              redirections:
+                entryPoint: # tout le reste du HTTP part vers HTTPS
+                  to: websecure
+                  scheme: https
+                  permanent: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
