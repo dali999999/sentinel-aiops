@@ -29,3 +29,18 @@ output "ci_s3_secret_access_key" {
   value     = ovh_cloud_project_user_s3_credential.ci.secret_access_key
   sensitive = true
 }
+
+output "obs_buckets" {
+  description = "Buckets d'observabilité, par usage"
+  value       = { for k, b in ovh_cloud_storage_object_bucket.obs : k => b.name }
+}
+
+output "obs_s3_access_key_id" {
+  value     = ovh_cloud_project_user_s3_credential.obs.access_key_id
+  sensitive = true
+}
+
+output "obs_s3_secret_access_key" {
+  value     = ovh_cloud_project_user_s3_credential.obs.secret_access_key
+  sensitive = true
+}
