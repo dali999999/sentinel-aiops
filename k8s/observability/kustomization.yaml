@@ -19,7 +19,14 @@ configMapGenerator:
     files: [config/loki.yaml]
   - name: tempo-config
     files: [config/tempo.yaml]
+  # Configuration d'Alloy : nom fixe (attendu par le chart Helm), rechargée à chaud
+  # par le conteneur « config-reloader » d'Alloy à chaque changement
+  - name: alloy-config
+    files: [config/config.alloy]
+    options:
+      disableNameSuffixHash: true
 
 labels:
   - pairs:
       app.kubernetes.io/part-of: sentinel-observability
+    includeTemplates: true # aussi sur les pods : Alloy les reconnaît à cette étiquette

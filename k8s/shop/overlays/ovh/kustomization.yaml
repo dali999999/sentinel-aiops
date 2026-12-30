@@ -32,3 +32,7 @@ replicas:
     count: 2
   - name: frontend
     count: 2
+
+# Ajoute l'adresse du collecteur de traces à la configuration commune
+patches:
+  - path: otel.yaml
