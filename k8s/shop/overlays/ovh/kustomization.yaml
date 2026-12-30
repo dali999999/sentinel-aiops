@@ -6,6 +6,8 @@ namespace: shop
 
 resources:
   - ../../base
+  # Mots de passe chiffrés (make seal) : seul le contrôleur Sealed Secrets du cluster peut les lire
+  - shop-secrets.sealed.yaml
 
 # Images publiées sur GHCR (l'étiquette de version vient de la base)
 images:
@@ -28,9 +30,3 @@ replicas:
     count: 2
   - name: frontend
     count: 2
-
-# Secrets générés aléatoirement sur le poste (make secrets), JAMAIS dans Git
-secretGenerator:
-  - name: shop-secrets
-    envs:
-      - secrets.env
