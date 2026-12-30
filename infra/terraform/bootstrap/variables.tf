@@ -18,3 +18,14 @@ variable "bucket_name" {
     error_message = "3 à 63 caractères : minuscules, chiffres et tirets, sans tiret au début ni à la fin."
   }
 }
+
+variable "obs_bucket_prefix" {
+  description = "Préfixe des 3 buckets d'observabilité (-mimir, -loki, -tempo). Doit être unique chez OVH."
+  type        = string
+  default     = "sentinel-obs-dali-2026"
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{1,50}[a-z0-9]$", var.obs_bucket_prefix))
+    error_message = "Minuscules, chiffres et tirets, 52 caractères au plus (le suffixe le plus long fait 6)."
+  }
+}

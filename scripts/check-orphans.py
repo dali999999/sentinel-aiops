@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Vérifie qu'aucune ressource payante ne reste dans le projet OVH.
 
-À lancer après `make down`. Seul le bucket du state doit rester.
+À lancer après `make down`. Seuls les buckets persistants doivent rester :
+le state Terraform et les 3 buckets d'observabilité (Mimir, Loki, Tempo).
 Les suppressions OVH sont asynchrones (un cluster met quelques minutes à
 disparaître) : en cas d'écart, on revérifie avant de conclure.
 Code de sortie 1 si une ressource oubliée est trouvée.
@@ -32,7 +33,7 @@ CHECKS = [
     ("Load Balancers", f"/cloud/project/{pid}/region/{REGION}/loadbalancing/loadbalancer", 0),
     ("Gateways", f"/v2/publicCloud/project/{pid}/gateway", 0),
     ("Réseaux privés", f"/v2/publicCloud/project/{pid}/network", 0),
-    ("Buckets", f"/v2/publicCloud/project/{pid}/storage/object/bucket", 1),
+    ("Buckets", f"/v2/publicCloud/project/{pid}/storage/object/bucket", 4),  # state + mimir, loki, tempo
 ]
 
 
