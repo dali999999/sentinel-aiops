@@ -81,6 +81,9 @@ jobs:
             kubectl kustomize "k8s/shop/overlays/$overlay" | check -
             echo "::endgroup::"
           done
+          echo "::group::observability"
+          kubectl kustomize k8s/observability | check -
+          echo "::endgroup::"
           echo "::group::platform"
           kubectl kustomize k8s/platform | check -
           echo "::endgroup::"

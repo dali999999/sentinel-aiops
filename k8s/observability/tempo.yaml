@@ -1,0 +1,99 @@
+# Grafana Tempo (monolithique, sans Kafka) : traces. Reçoit l'OTLP sur 4317 (gRPC) et 4318 (HTTP).
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo
+  labels:
+    app.kubernetes.io/name: tempo
+spec:
+  selector:
+    app.kubernetes.io/name: tempo
+  ports:
+    - name: http
+      port: 3200
+    - name: grpc
+      port: 9097
+    - name: otlp-grpc
+      port: 4317
+    - name: otlp-http
+      port: 4318
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tempo
+  labels:
+    app.kubernetes.io/name: tempo
+spec:
+  serviceName: tempo
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tempo
+    spec:
+      automountServiceAccountToken: false
+      # Laisse le temps de vider la mémoire dans le bucket à l'arrêt
+      terminationGracePeriodSeconds: 180
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tempo
+          image: grafana/tempo:3.1.2
+          args:
+            - -config.file=/etc/tempo/tempo.yaml
+            - -config.expand-env=true # remplace ${S3_...} par les identifiants du secret
+          envFrom:
+            - secretRef:
+                name: obs-s3
+          ports:
+            - name: http
+              containerPort: 3200
+            - name: grpc
+              containerPort: 9097
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/tempo
+            - name: data
+              mountPath: /var/tempo # Tempo y écrit aussi des fichiers de travail par défaut
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: tempo-config
+        # Données de travail sur le disque du nœud (emptyDir) : la persistance, c'est le bucket.
+        # Pas de disque Cinder : rien à oublier (ni à payer) après la destruction.
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,26 @@
+# Stockage de l'observabilité : Mimir (métriques), Loki (logs), Tempo (traces).
+# Leurs données vivent dans les buckets OVH : elles survivent à la destruction du cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/dali999999/sentinel-aiops.git
+    targetRevision: main
+    path: k8s/observability
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry: # au premier démarrage, le type SealedSecret peut ne pas encore exister
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

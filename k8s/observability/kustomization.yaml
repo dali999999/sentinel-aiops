@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+
+resources:
+  - namespace.yaml
+  # Identifiants S3 de l'utilisateur « obs » (make seal-obs), chiffrés pour Git
+  - obs-s3.sealed.yaml
+  - mimir.yaml
+  - loki.yaml
+  - tempo.yaml
+
+# Les fichiers de configuration, testés tels quels ; un changement de configuration
+# change le nom du ConfigMap, donc redémarre le composant concerné
+configMapGenerator:
+  - name: mimir-config
+    files: [config/mimir.yaml]
+  - name: loki-config
+    files: [config/loki.yaml]
+  - name: tempo-config
+    files: [config/tempo.yaml]
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: sentinel-observability
