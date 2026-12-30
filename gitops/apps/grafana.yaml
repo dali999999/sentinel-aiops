@@ -1,0 +1,110 @@
+# Grafana : tableaux de bord et exploration (métriques, logs, traces), reliés entre eux.
+# Public en HTTPS (https://grafana.sentinel-dali.duckdns.org), avec connexion obligatoire.
+# Le chart a déménagé chez « grafana-community » (l'ancien dépôt grafana s'arrête en 10.x).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grafana
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: grafana
+    targetRevision: 15.7.1 # Grafana 13.4.1
+    helm:
+      valuesObject:
+        testFramework:
+          enabled: false
+        # Identifiants administrateur : SealedSecret grafana-admin (make seal-grafana)
+        admin:
+          existingSecret: grafana-admin
+        rbac:
+          namespaced: true
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+        grafana.ini:
+          server:
+            root_url: https://grafana.sentinel-dali.duckdns.org
+          security:
+            cookie_secure: true
+            disable_gravatar: true
+          users:
+            allow_sign_up: false
+          auth.anonymous:
+            enabled: false
+          analytics:
+            reporting_enabled: false
+            check_for_updates: false
+        ingress:
+          enabled: true
+          ingressClassName: traefik
+          annotations:
+            cert-manager.io/cluster-issuer: letsencrypt-prod
+          hosts:
+            - grafana.sentinel-dali.duckdns.org
+          tls:
+            - secretName: grafana-tls
+              hosts:
+                - grafana.sentinel-dali.duckdns.org
+        # Les trois sources, reliées : log → trace (par trace_id), trace → logs, trace → métriques
+        datasources:
+          datasources.yaml:
+            apiVersion: 1
+            datasources:
+              - name: Mimir
+                uid: mimir
+                type: prometheus # Mimir parle l'API Prometheus
+                url: http://mimir.observability.svc:8080/prometheus
+                isDefault: true
+                jsonData:
+                  httpMethod: POST
+                  prometheusType: Mimir
+              - name: Loki
+                uid: loki
+                type: loki
+                url: http://loki.observability.svc:3100
+                jsonData:
+                  derivedFields:
+                    - name: TraceID
+                      matcherType: label # trace_id est une métadonnée du log (voir config.alloy)
+                      matcherRegex: trace_id
+                      datasourceUid: tempo
+                      url: "$${__value.raw}" # $$ : un $ littéral pour Grafana
+                      urlDisplayLabel: Voir la trace
+              - name: Tempo
+                uid: tempo
+                type: tempo
+                url: http://tempo.observability.svc:3200
+                jsonData:
+                  tracesToLogsV2:
+                    datasourceUid: loki
+                    filterByTraceID: true
+                    spanStartTimeShift: "-5m"
+                    spanEndTimeShift: "5m"
+                    tags:
+                      - key: service.name
+                        value: service_name
+                  serviceMap:
+                    datasourceUid: mimir
+                  nodeGraph:
+                    enabled: true
+                  lokiSearch:
+                    datasourceUid: loki
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry: # le secret grafana-admin vient d'un SealedSecret : il peut arriver un peu après
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

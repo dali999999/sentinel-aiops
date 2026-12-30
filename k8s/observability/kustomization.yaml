@@ -6,6 +6,8 @@ resources:
   - namespace.yaml
   # Identifiants S3 de l'utilisateur « obs » (make seal-obs), chiffrés pour Git
   - obs-s3.sealed.yaml
+  # Identifiants administrateur de Grafana (make seal-grafana)
+  - grafana-admin.sealed.yaml
   - mimir.yaml
   - loki.yaml
   - tempo.yaml
