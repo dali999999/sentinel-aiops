@@ -8,6 +8,8 @@ resources:
   - ../../base
   # Mots de passe chiffrés (make seal) : seul le contrôleur Sealed Secrets du cluster peut les lire
   - shop-secrets.sealed.yaml
+  # Exposition HTTPS (Traefik + cert-manager), /admin bloqué depuis Internet
+  - ingress.yaml
 
 # Images publiées sur GHCR (l'étiquette de version vient de la base)
 images:

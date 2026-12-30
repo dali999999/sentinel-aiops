@@ -1,0 +1,59 @@
+# Exposition publique de la boutique : https://shop.sentinel-dali.duckdns.org
+# Le certificat est demandé automatiquement par cert-manager (annotation cluster-issuer).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-staging # passer à letsencrypt-prod une fois validé
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [shop.sentinel-dali.duckdns.org]
+      secretName: shop-tls
+  rules:
+    - host: shop.sentinel-dali.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  name: http
+---
+# /admin (déclenchement des pannes) : refusé depuis Internet, quel que soit le jeton.
+# Chemin plus précis que « / » : Traefik lui donne la priorité.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop-admin-bloque
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: shop-refuser-tout@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [shop.sentinel-dali.duckdns.org]
+      secretName: shop-tls
+  rules:
+    - host: shop.sentinel-dali.duckdns.org
+      http:
+        paths:
+          - path: /admin
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  name: http
+---
+# Middleware Traefik qui refuse tout le monde (403) : aucune adresse autorisée sauf « personne ».
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: refuser-tout
+spec:
+  ipAllowList:
+    sourceRange:
+      - 127.0.0.1/32
