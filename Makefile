@@ -131,7 +131,7 @@ SEALED      := $(OVH_OVERLAY)/shop-secrets.sealed.yaml
 SEAL_CERT   := k8s/sealed-secrets-cert.pem
 SEAL_KEY    := $(HOME)/.config/sentinel/sealed-secrets/tls.key
 
-.PHONY: secrets seal seal-check
+.PHONY: secrets seal seal-check seal-obs
 
 secrets: ## Génère les mots de passe de la boutique (une seule fois, hors Git)
 > @f=$(OVH_OVERLAY)/secrets.env; \
@@ -149,6 +149,14 @@ seal: secrets ## Chiffre les mots de passe pour Git (SealedSecret, lisible par l
 seal-check: ## Vérifie, sans cluster, que la clé privée déchiffre bien le SealedSecret
 > @kubeseal --recovery-unseal --recovery-private-key $(SEAL_KEY) < $(SEALED) \
 >   | python3 -c "import sys,json; d=json.load(sys.stdin)['data']; print('✅ Déchiffrable. Clés :', ', '.join(sorted(d)))"
+
+seal-obs: ## Chiffre les clés S3 de l'observabilité (sorties Terraform bootstrap) en SealedSecret
+> @set -e; tmp=$$(mktemp); trap 'rm -f $$tmp' EXIT; \
+> TF="terraform -chdir=infra/terraform/bootstrap output -raw"; \
+> printf 'S3_ACCESS_KEY_ID=%s\nS3_SECRET_ACCESS_KEY=%s\n' "$$($$TF obs_s3_access_key_id)" "$$($$TF obs_s3_secret_access_key)" > $$tmp; \
+> kubectl create secret generic obs-s3 -n observability --from-env-file=$$tmp --dry-run=client -o yaml \
+>   | kubeseal --cert $(SEAL_CERT) --format yaml > k8s/observability/obs-s3.sealed.yaml; \
+> echo "✅ k8s/observability/obs-s3.sealed.yaml écrit (chiffré : peut aller dans Git)"
 
 # --- GitOps : Argo CD et Sealed Secrets -----------------------------------------
 

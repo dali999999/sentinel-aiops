@@ -1,0 +1,67 @@
+# Grafana Mimir en mode monolithique (un seul processus, -target=all),
+# architecture « classique » : sans Kafka (ingest storage désactivé).
+target: all
+multitenancy_enabled: false # un seul « locataire » : la plateforme Sentinel
+
+server:
+  http_listen_port: 8080
+  grpc_listen_port: 9095
+  log_level: info
+
+ingest_storage:
+  enabled: false
+
+# Écrit par défaut dans le dossier courant, qui est en lecture seule dans le conteneur
+activity_tracker:
+  filepath: /data/metrics-activity.log
+
+# Stockage persistant : le bucket OVH (les identifiants viennent de l'environnement)
+common:
+  storage:
+    backend: s3
+    s3:
+      endpoint: s3.gra.io.cloud.ovh.net
+      region: gra
+      bucket_name: sentinel-obs-dali-2026-mimir
+      access_key_id: ${S3_ACCESS_KEY_ID}
+      secret_access_key: ${S3_SECRET_ACCESS_KEY}
+
+# Un seul bucket pour tout : chaque usage dans son « dossier »
+blocks_storage:
+  storage_prefix: blocks
+  tsdb:
+    dir: /data/tsdb
+    flush_blocks_on_shutdown: true # à l'arrêt, les données en mémoire partent dans le bucket
+  bucket_store:
+    sync_dir: /data/tsdb-sync
+    # Par défaut, les blocs de moins de 10 h sont ignorés (on suppose les ingesters encore là).
+    # Notre cluster est recréé à chaque session : la session d'avant n'existe QUE dans le bucket.
+    ignore_blocks_within: 0s
+ruler_storage:
+  storage_prefix: ruler
+alertmanager_storage:
+  storage_prefix: alertmanager
+
+compactor:
+  data_dir: /data/compactor
+
+querier:
+  query_store_after: 0s # toujours interroger aussi le bucket (même raison que ci-dessus)
+
+# Un seul exemplaire : chaque donnée n'est gardée qu'une fois
+# (les « anneaux » de coordination utilisent memberlist, le réglage par défaut)
+ingester:
+  ring:
+    replication_factor: 1
+store_gateway:
+  sharding_ring:
+    replication_factor: 1
+ruler:
+  rule_path: /data/ruler
+alertmanager:
+  data_dir: /data/alertmanager
+  sharding_ring:
+    replication_factor: 1
+
+limits:
+  compactor_blocks_retention_period: 30d # conservation des métriques : 30 jours
