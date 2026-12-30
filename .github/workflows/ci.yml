@@ -21,6 +21,7 @@ env:
   KUBERNETES_VERSION: "1.36.0"
   KUBECONFORM_VERSION: "v0.8.0"
   GITLEAKS_VERSION: "8.30.1"
+  ALLOY_VERSION: "v1.23.0"
   TRIVY_VERSION: "v0.77.0"
 
 jobs:
@@ -68,6 +69,11 @@ jobs:
         run: |
           curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
             | tar xz -C /usr/local/bin kubeconform
+      - name: Configuration d'Alloy (syntaxe et format)
+        run: |
+          curl -sSfL "https://github.com/grafana/alloy/releases/download/${ALLOY_VERSION}/alloy-linux-amd64.zip" -o /tmp/alloy.zip
+          unzip -q /tmp/alloy.zip -d /tmp && chmod +x /tmp/alloy-linux-amd64
+          /tmp/alloy-linux-amd64 fmt k8s/observability/config/config.alloy | diff -u k8s/observability/config/config.alloy -
       - name: Générer et valider chaque variante
         # Les types ajoutés (SealedSecret, Application d'Argo CD) sont vérifiés
         # avec les schémas du catalogue communautaire de CRD

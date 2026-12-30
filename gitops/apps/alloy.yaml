@@ -1,0 +1,88 @@
+# Grafana Alloy : collecteur unique (métriques, logs, traces), un exemplaire par nœud.
+# Sa configuration est dans k8s/observability/config/config.alloy (ConfigMap alloy-config).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: alloy
+    targetRevision: 1.17.0 # Alloy v1.23.0
+    helm:
+      valuesObject:
+        controller:
+          type: daemonset
+          volumes:
+            extra:
+              - name: storage
+                emptyDir: {}
+        global:
+          podSecurityContext: # règles « restricted » du namespace observability
+            runAsNonRoot: true
+            runAsUser: 473 # utilisateur « alloy » de l'image
+            runAsGroup: 473
+            fsGroup: 473
+            seccompProfile:
+              type: RuntimeDefault
+        alloy:
+          configMap:
+            create: false
+            name: alloy-config
+            key: config.alloy
+          enableReporting: false
+          storagePath: /tmp/alloy
+          mounts:
+            extra:
+              - name: storage
+                mountPath: /tmp/alloy
+          extraEnv:
+            - name: NODE_NAME # chaque exemplaire ne collecte que les pods de son nœud
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          extraPorts: # réception des traces OpenTelemetry de la boutique
+            - name: otlp-grpc
+              port: 4317
+              targetPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              port: 4318
+              targetPort: 4318
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+        service:
+          internalTrafficPolicy: Local # une trace reste sur son nœud, vers l'Alloy local
+        # Moindre privilège : seulement ce que la collecte utilise
+        # (le chart donne par défaut la lecture de TOUS les secrets du cluster)
+        rbac:
+          rules:
+            - apiGroups: [""]
+              resources: ["pods", "pods/log", "namespaces"]
+              verbs: ["get", "list", "watch"]
+          clusterRules:
+            - apiGroups: [""]
+              resources: ["nodes"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: [""]
+              resources: ["nodes/metrics"] # cAdvisor, servi par le kubelet
+              verbs: ["get"]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

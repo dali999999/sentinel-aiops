@@ -1,0 +1,8 @@
+# Sur OVH, la boutique envoie ses traces à Alloy (qui les relaie à Tempo).
+# En local (kind), la variable est absente : les traces ne sont pas exportées.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-config
+data:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy.observability.svc.cluster.local:4318
