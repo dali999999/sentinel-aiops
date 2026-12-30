@@ -184,6 +184,14 @@ ARGOCD_URL     := https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_CO
 
 gitops: ## Injecte la clé Sealed Secrets, installe Argo CD, puis l'application racine
 > @export KUBECONFIG=$(KUBECFG); set -e; \
+> echo "== 0/4 Attente de l'API Kubernetes (un cluster tout neuf répond mal pendant 1 à 2 min)"; \
+> ok=0; t0=$$(date +%s); \
+> while [ $$ok -lt 3 ]; do \
+>   if kubectl get --raw /readyz --request-timeout=10s >/dev/null 2>&1; then ok=$$((ok+1)); else ok=0; fi; \
+>   [ $$(( $$(date +%s) - t0 )) -lt 300 ] || { echo "❌ API Kubernetes toujours indisponible après 5 min : relancer make gitops dns"; exit 1; }; \
+>   if [ $$ok -lt 3 ]; then sleep 5; fi; \
+> done; \
+> echo "   API prête après $$(( $$(date +%s) - t0 )) s (3 réponses ok d'affilée)"; \
 > echo "== 1/4 Clé Sealed Secrets (avant le contrôleur, qui la reprendra au démarrage)"; \
 > kubectl -n kube-system create secret tls sealed-secrets-key --cert=$(SEAL_CERT) --key=$(SEAL_KEY) \
 >   --dry-run=client -o yaml | kubectl apply -f - >/dev/null; \
