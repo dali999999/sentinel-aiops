@@ -36,9 +36,10 @@ init: check-env
 plan: init ## Affiche ce qui serait créé ou modifié
 > @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) plan -var="$$ipvar"
 
-up: init ## Crée l'environnement complet (~15 min), puis écrit le kubeconfig
+up: init ## Crée l'environnement complet (~20 min) : infrastructure, puis Argo CD qui déploie tout
 > @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) apply -var="$$ipvar"
 > @$(MAKE) --no-print-directory kubeconfig
+> @$(MAKE) --no-print-directory gitops
 
 kubeconfig: ## Écrit le kubeconfig du cluster dans ~/.kube
 > @mkdir -p $(dir $(KUBECFG))
@@ -128,7 +129,7 @@ SEALED      := $(OVH_OVERLAY)/shop-secrets.sealed.yaml
 SEAL_CERT   := k8s/sealed-secrets-cert.pem
 SEAL_KEY    := $(HOME)/.config/sentinel/sealed-secrets/tls.key
 
-.PHONY: secrets seal seal-check deploy
+.PHONY: secrets seal seal-check
 
 secrets: ## Génère les mots de passe de la boutique (une seule fois, hors Git)
 > @f=$(OVH_OVERLAY)/secrets.env; \
@@ -147,9 +148,38 @@ seal-check: ## Vérifie, sans cluster, que la clé privée déchiffre bien le Se
 > @kubeseal --recovery-unseal --recovery-private-key $(SEAL_KEY) < $(SEALED) \
 >   | python3 -c "import sys,json; d=json.load(sys.stdin)['data']; print('✅ Déchiffrable. Clés :', ', '.join(sorted(d)))"
 
-deploy: ## Déploie la boutique sur OVH (nécessite le contrôleur Sealed Secrets, installé à la 4d)
-> kubectl --kubeconfig $(KUBECFG) apply -k $(OVH_OVERLAY)
-> @for r in statefulset/postgres deploy/catalog deploy/payment deploy/orders deploy/frontend; do \
->   kubectl --kubeconfig $(KUBECFG) -n shop rollout status $$r --timeout=600s || exit 1; \
-> done
-> @kubectl --kubeconfig $(KUBECFG) -n shop get pods -o wide
+# --- GitOps : Argo CD et Sealed Secrets -----------------------------------------
+
+ARGOCD_VERSION := v3.6.7
+# Manifeste officiel figé par l'empreinte du commit du tag (immuable) ET par son SHA-256
+ARGOCD_COMMIT  := 803c55c4f03d8800ec228b9c24dd302c23df2ec1
+ARGOCD_SHA256  := d66136c93d0bb5af563e5dc784dfdf1276e13a2e2dbcd559454c84ebebcfbb04
+ARGOCD_URL     := https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_COMMIT)/manifests/install.yaml
+
+.PHONY: gitops argocd-ui
+
+gitops: ## Injecte la clé Sealed Secrets, installe Argo CD, puis l'application racine
+> @export KUBECONFIG=$(KUBECFG); set -e; \
+> echo "== 1/4 Clé Sealed Secrets (avant le contrôleur, qui la reprendra au démarrage)"; \
+> kubectl -n kube-system create secret tls sealed-secrets-key --cert=$(SEAL_CERT) --key=$(SEAL_KEY) \
+>   --dry-run=client -o yaml | kubectl apply -f - >/dev/null; \
+> kubectl -n kube-system label secret sealed-secrets-key sealedsecrets.bitnami.com/sealed-secrets-key=active --overwrite >/dev/null; \
+> echo "== 2/4 Argo CD $(ARGOCD_VERSION) (manifeste vérifié par SHA-256)"; \
+> tmp=$$(mktemp); curl -sSfL $(ARGOCD_URL) -o $$tmp; \
+> echo "$(ARGOCD_SHA256)  $$tmp" | sha256sum -c --quiet || { echo "❌ Manifeste Argo CD altéré"; rm -f $$tmp; exit 1; }; \
+> kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f - >/dev/null; \
+> kubectl -n argocd apply --server-side --force-conflicts -f $$tmp >/dev/null; rm -f $$tmp; \
+> echo "== 3/4 Attente d'Argo CD"; \
+> kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=600s; \
+> kubectl -n argocd rollout status deploy/argocd-server --timeout=600s; \
+> kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=600s; \
+> echo "== 4/4 Application racine : Argo CD déploie maintenant tout ce qui est dans gitops/apps/"; \
+> kubectl apply -f gitops/root.yaml; \
+> echo "✅ GitOps en place. Suivi : make argocd-ui"
+
+argocd-ui: ## Ouvre l'interface Argo CD sur https://localhost:8443 (Ctrl+C pour fermer)
+> @export KUBECONFIG=$(KUBECFG); \
+> echo "Utilisateur : admin"; \
+> echo "Mot de passe : $$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"; \
+> echo "Adresse : https://localhost:8443  (certificat auto-signé : accepter l'avertissement)"; \
+> kubectl -n argocd port-forward svc/argocd-server 8443:443

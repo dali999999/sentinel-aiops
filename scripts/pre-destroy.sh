@@ -26,6 +26,12 @@ if ! kubectl version --request-timeout=10s >/dev/null 2>&1; then
   exit 0
 fi
 
+echo "== Pause d'Argo CD (sinon il recrée ce qu'on supprime)"
+if kubectl get namespace argocd >/dev/null 2>&1; then
+  kubectl -n argocd scale statefulset argocd-application-controller --replicas=0 || true
+  kubectl -n argocd rollout status statefulset argocd-application-controller --timeout=120s || true
+fi
+
 echo "== Suppression des Services de type LoadBalancer"
 kubectl get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' |
   while read -r ns name; do
