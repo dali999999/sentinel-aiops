@@ -59,6 +59,7 @@ smoke: ## Vérifie le cluster : nœuds, téléchargement d'image, IP de sortie
 >   || { echo "❌ IP différentes"; exit 1; }
 
 down: init ## Nettoie ce que Kubernetes a créé, détruit tout, vérifie les oublis
+> @KUBECONFIG=$(KUBECFG) ./scripts/tls-backup.sh save || echo "⚠️  Certificat non sauvegardé : la prochaine session en redemandera un"
 > @./scripts/pre-destroy.sh $(TF_DIR)
 > @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) destroy -var="$$ipvar"
 > @rm -f $(KUBECFG)
@@ -165,6 +166,7 @@ gitops: ## Injecte la clé Sealed Secrets, installe Argo CD, puis l'application 
 > kubectl -n kube-system create secret tls sealed-secrets-key --cert=$(SEAL_CERT) --key=$(SEAL_KEY) \
 >   --dry-run=client -o yaml | kubectl apply -f - >/dev/null; \
 > kubectl -n kube-system label secret sealed-secrets-key sealedsecrets.bitnami.com/sealed-secrets-key=active --overwrite >/dev/null; \
+> ./scripts/tls-backup.sh restore; \
 > echo "== 2/4 Argo CD $(ARGOCD_VERSION) (manifeste vérifié par SHA-256)"; \
 > tmp=$$(mktemp); curl -sSfL $(ARGOCD_URL) -o $$tmp; \
 > echo "$(ARGOCD_SHA256)  $$tmp" | sha256sum -c --quiet || { echo "❌ Manifeste Argo CD altéré"; rm -f $$tmp; exit 1; }; \
