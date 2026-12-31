@@ -21,6 +21,16 @@ configMapGenerator:
     files: [config/loki.yaml]
   - name: tempo-config
     files: [config/tempo.yaml]
+  # Règles d'alerte et configuration de l'Alertmanager : nom fixe, pour que Mimir
+  # les relise à chaud (un nouveau nom redémarrerait Mimir à chaque nouvelle règle)
+  - name: mimir-regles
+    files: [regles/boutique.yaml]
+    options:
+      disableNameSuffixHash: true
+  - name: mimir-alertmanager
+    files: [anonymous.yaml=regles/alertmanager.yaml] # un fichier par locataire
+    options:
+      disableNameSuffixHash: true
   # Configuration d'Alloy : nom fixe (attendu par le chart Helm), rechargée à chaud
   # par le conteneur « config-reloader » d'Alloy à chaque changement
   - name: alloy-config

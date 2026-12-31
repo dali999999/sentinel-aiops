@@ -95,6 +95,15 @@ spec:
                     enabled: true
                   lokiSearch:
                     datasourceUid: loki
+              # Les alertes en cours (Alerting > Alertes actives) ; configuration en lecture seule :
+              # elle vient de Git (k8s/observability/regles/alertmanager.yaml)
+              - name: Alertmanager
+                uid: alertmanager
+                type: alertmanager
+                url: http://mimir.observability.svc:8080
+                jsonData:
+                  implementation: mimir
+                  handleGrafanaManagedAlerts: false
   destination:
     server: https://kubernetes.default.svc
     namespace: observability

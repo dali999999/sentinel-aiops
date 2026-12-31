@@ -75,6 +75,10 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/mimir
+            - name: regles
+              mountPath: /etc/mimir-regles/anonymous
+            - name: alertmanager
+              mountPath: /etc/mimir-alertmanager
             - name: data
               mountPath: /data
             - name: tmp
@@ -83,6 +87,12 @@ spec:
         - name: config
           configMap:
             name: mimir-config
+        - name: regles
+          configMap:
+            name: mimir-regles
+        - name: alertmanager
+          configMap:
+            name: mimir-alertmanager
         # Données de travail sur le disque du nœud (emptyDir) : la persistance, c'est le bucket.
         # Pas de disque Cinder : rien à oublier (ni à payer) après la destruction.
         - name: data

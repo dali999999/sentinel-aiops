@@ -1,0 +1,11 @@
+# Où partent les alertes. Pour l'instant : nulle part. On les lit dans Grafana
+# (Alerting) et dans le terminal pendant le chaos (scripts/chaos.py).
+# Un récepteur e-mail viendra à la fin du projet.
+route:
+  receiver: aucun
+  group_by: [alertname, service]
+  group_wait: 10s # premier envoi : 10 s après la première alerte d'un groupe
+  group_interval: 1m
+  repeat_interval: 4h
+receivers:
+  - name: aucun
