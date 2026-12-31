@@ -129,7 +129,8 @@ jobs:
         env:
           IPVAR: ${{ steps.ip.outputs.ipvar }}
         # Si l'IP n'a pas pu être détectée, une adresse de documentation suffit : on détruit tout
-        run: terraform -chdir="$TF_DIR" destroy -auto-approve -lock-timeout=5m -var="${IPVAR:-admin_cidrs=[\"192.0.2.1/32\"]}"
+        # detruire.sh réessaie si OVH n'a pas fini de détacher un Load Balancer (409)
+        run: ./scripts/detruire.sh "$TF_DIR" -auto-approve -lock-timeout=5m -var="${IPVAR:-admin_cidrs=[\"192.0.2.1/32\"]}"
 
       - name: Vérifier qu'aucune ressource payante n'a été oubliée
         if: always() && steps.state.outcome == 'success' && steps.state.outputs.count != '0'
