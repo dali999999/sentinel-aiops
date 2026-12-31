@@ -1,0 +1,60 @@
+"""Tests des calculs de chaos.py (sans cluster)."""
+import importlib.util
+import random
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("chaos", RACINE / "scripts" / "chaos.py")
+chaos = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(chaos)
+
+
+def test_les_cinq_premiers_incidents_couvrent_les_cinq_scenarios():
+    journal, rng = [], random.Random(42)
+    for _ in range(5):
+        s = chaos.choisir_scenario(journal, rng, "sans-sentinel")
+        journal.append({"mode": "sans-sentinel", "scenario": s, "issue": "retabli"})
+    assert sorted(e["scenario"] for e in journal) == ["S1", "S2", "S3", "S4", "S5"]
+
+
+def test_un_incident_abandonne_ou_d_un_autre_mode_ne_compte_pas():
+    journal = [{"mode": "sans-sentinel", "scenario": s, "issue": "retabli"} for s in ("S1", "S2", "S3", "S4")]
+    journal += [{"mode": "sans-sentinel", "scenario": "S5", "issue": "abandonne"},
+                {"mode": "avec-sentinel", "scenario": "S5", "issue": "retabli"}]
+    assert chaos.choisir_scenario(journal, random.Random(), "sans-sentinel") == "S5"
+
+
+def test_retablissement_60_s_sains_apres_repare():
+    points = [(t, True) for t in range(0, 200, 10)]
+    points[9] = (90, False)  # une rechute à 90 s : la période saine recommence
+    assert chaos.debut_retablissement(points, apres=50, duree=60) == 100
+
+
+def test_pas_de_retablissement_si_trop_court():
+    points = [(0, True), (10, True), (20, True), (30, False)]
+    assert chaos.debut_retablissement(points, apres=0, duree=60) is None
+
+
+def test_sain_avant_repare_ne_compte_pas():
+    points = [(t, True) for t in range(0, 200, 10)]
+    assert chaos.debut_retablissement(points, apres=100, duree=60) == 100
+
+
+def test_s5_modifie_le_vrai_manifeste_de_orders():
+    texte = (RACINE / chaos.S5_FICHIER).read_text()
+    modifie = chaos.inserer_s5(texte)
+    assert "http://payment:8080" in modifie and "http://payment:8080" not in texte
+    lignes = modifie.splitlines()
+    i = next(n for n, l in enumerate(lignes) if "HTTP_CLIENT_TIMEOUT_S" in l)
+    assert lignes[i + 2].strip() == "- name: PAYMENT_URL           # nouveau port du service de paiement"
+    assert len(lignes[i + 2]) - len(lignes[i + 2].lstrip()) == len(lignes[i]) - len(lignes[i].lstrip())
+
+
+def test_dates_de_l_alertmanager_en_nanosecondes():
+    assert chaos.date_iso("2026-12-31T10:00:00.123456789Z") == chaos.date_iso("2026-12-31T10:00:00.123456Z")
+    assert chaos.date_iso("2026-12-31T10:00:00Z") == 1798711200.0
+
+
+def test_pannes_actives():
+    assert chaos.pannes_actives({**chaos.ZERO, "memory_leak_mb_per_s": 10}) == {}
+    assert chaos.pannes_actives({**chaos.ZERO, "latency_ms": 1500}) == {"latency_ms": 1500}
