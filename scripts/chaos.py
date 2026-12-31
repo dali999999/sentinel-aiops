@@ -269,13 +269,23 @@ def s5_fusionner_mauvaise_config() -> str:
             git("push", "-q", "-u", "origin", branche, cwd=copie)
         finally:
             git("worktree", "remove", "--force", str(copie))
-    gh("pr", "create", "--base", "main", "--head", branche,
-       "--title", "config(orders): nouvelle adresse du service de paiement",
-       "--body", "Exercice de chaos (scénario S5, scripts/chaos.py) : mauvaise configuration volontaire.")
-    time.sleep(15)
-    subprocess.run(["gh", "pr", "checks", branche, "--watch"], cwd=RACINE, check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    gh("pr", "merge", branche, "--squash", "--delete-branch")
+    try:
+        gh("pr", "create", "--base", "main", "--head", branche,
+           "--title", "config(orders): nouvelle adresse du service de paiement",
+           "--body", "Exercice de chaos (scénario S5, scripts/chaos.py) : mauvaise configuration volontaire.")
+        # GitHub met quelques secondes à enregistrer les vérifications : on attend qu'elles existent
+        for _ in range(36):
+            if json.loads(gh("pr", "checks", branche, "--json", "name") or "[]"):
+                break
+            time.sleep(5)
+        subprocess.run(["gh", "pr", "checks", branche, "--watch"], cwd=RACINE, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        gh("pr", "merge", branche, "--squash", "--delete-branch")
+    except subprocess.CalledProcessError:
+        # Rien n'a été fusionné : on ne laisse ni PR ouverte ni branche derrière soi
+        subprocess.run(["gh", "pr", "close", branche, "--delete-branch"], cwd=RACINE, capture_output=True)
+        subprocess.run(["git", "branch", "-D", branche], cwd=RACINE, capture_output=True)
+        sys.exit("❌ Scénario S5 impossible : la CI a refusé la PR (voir GitHub). PR fermée, main intact.")
     return branche
 
 
