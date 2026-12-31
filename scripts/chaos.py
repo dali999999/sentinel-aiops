@@ -273,19 +273,24 @@ def s5_fusionner_mauvaise_config() -> str:
         gh("pr", "create", "--base", "main", "--head", branche,
            "--title", "config(orders): nouvelle adresse du service de paiement",
            "--body", "Exercice de chaos (scénario S5, scripts/chaos.py) : mauvaise configuration volontaire.")
-        # GitHub met quelques secondes à enregistrer les vérifications : on attend qu'elles existent
+        # GitHub met quelques secondes à enregistrer les vérifications. Tant qu'il n'y en a
+        # aucune, « gh pr checks » répond par une erreur (« no checks reported ») : on patiente.
         for _ in range(36):
-            if json.loads(gh("pr", "checks", branche, "--json", "name") or "[]"):
+            r = subprocess.run(["gh", "pr", "checks", branche, "--json", "name"], cwd=RACINE,
+                               capture_output=True, text=True)
+            if r.returncode == 0 and json.loads(r.stdout or "[]"):
                 break
             time.sleep(5)
         subprocess.run(["gh", "pr", "checks", branche, "--watch"], cwd=RACINE, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       capture_output=True, text=True)
         gh("pr", "merge", branche, "--squash", "--delete-branch")
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as e:
         # Rien n'a été fusionné : on ne laisse ni PR ouverte ni branche derrière soi
         subprocess.run(["gh", "pr", "close", branche, "--delete-branch"], cwd=RACINE, capture_output=True)
         subprocess.run(["git", "branch", "-D", branche], cwd=RACINE, capture_output=True)
-        sys.exit("❌ Scénario S5 impossible : la CI a refusé la PR (voir GitHub). PR fermée, main intact.")
+        detail = (e.stderr or e.stdout or "").strip().splitlines()[-3:]
+        sys.exit(f"❌ Scénario S5 impossible : « {' '.join(e.cmd[:3])} » a échoué. PR fermée, main intact.\n   "
+                 + "\n   ".join(detail))
     return branche
 
 
