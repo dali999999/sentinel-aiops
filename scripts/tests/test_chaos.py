@@ -40,14 +40,24 @@ def test_sain_avant_repare_ne_compte_pas():
     assert chaos.debut_retablissement(points, apres=100, duree=60) == 100
 
 
-def test_s5_modifie_le_vrai_manifeste_de_orders():
-    texte = (RACINE / chaos.S5_FICHIER).read_text()
-    modifie = chaos.inserer_s5(texte)
-    assert "http://payment:8080" in modifie and "http://payment:8080" not in texte
-    lignes = modifie.splitlines()
-    i = next(n for n, l in enumerate(lignes) if "HTTP_CLIENT_TIMEOUT_S" in l)
-    assert lignes[i + 2].strip() == "- name: PAYMENT_URL           # nouveau port du service de paiement"
-    assert len(lignes[i + 2]) - len(lignes[i + 2].lstrip()) == len(lignes[i]) - len(lignes[i].lstrip())
+# Un extrait du manifeste, et non le vrai fichier : sur la branche du scénario S5,
+# le vrai fichier contient déjà la mauvaise adresse (la CI de cette PR doit passer).
+EXTRAIT = """          env:
+            - name: HTTP_CLIENT_TIMEOUT_S
+              value: "3"
+          resources:
+"""
+
+
+def test_s5_insere_la_mauvaise_adresse_au_bon_endroit():
+    lignes = chaos.inserer_s5(EXTRAIT).splitlines()
+    assert lignes[3] == "            - name: PAYMENT_URL           # nouveau port du service de paiement"
+    assert lignes[4] == "              value: http://payment:8080"
+    assert lignes[5] == "          resources:"
+
+
+def test_le_vrai_manifeste_de_orders_contient_le_point_d_insertion():
+    chaos.inserer_s5((RACINE / chaos.S5_FICHIER).read_text())  # lève une erreur sinon
 
 
 def test_dates_de_l_alertmanager_en_nanosecondes():
