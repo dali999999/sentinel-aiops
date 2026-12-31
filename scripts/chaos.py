@@ -183,7 +183,14 @@ class Cluster:
                                          headers={"Content-Type": "application/json", **(entetes or {})})
             try:
                 with urllib.request.urlopen(req, timeout=10) as r:
-                    return json.loads(r.read() or b"null"), r.headers.get("Date")
+                    brut = r.read()
+                    try:
+                        donnees = json.loads(brut or b"null")
+                    except ValueError:  # réponse en texte simple (ex. /ready de Mimir : « ready »)
+                        donnees = brut.decode(errors="replace")
+                    return donnees, r.headers.get("Date")
+            except urllib.error.HTTPError:
+                raise  # le service a répondu (401, 422, 503…) : relancer le port-forward n'y changerait rien
             except (urllib.error.URLError, ConnectionError, TimeoutError):
                 if essai == 2:
                     raise
@@ -192,7 +199,7 @@ class Cluster:
         return None, None
 
     def synchroniser_horloge(self) -> None:
-        _, date = self.http("mimir", "GET", "/ready")
+        _, date = self.http("mimir", "GET", "/prometheus/api/v1/status/buildinfo")
         if date:
             self.decalage = parsedate_to_datetime(date).timestamp() - time.time()
         if abs(self.decalage) > 5:
