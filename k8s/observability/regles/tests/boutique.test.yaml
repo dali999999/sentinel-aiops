@@ -1,0 +1,127 @@
+# Tests des alertes de la boutique, sur des séries simulées (promtool test rules).
+# Chaque alerte : se déclenche-t-elle quand il faut, et pas avant ?
+rule_files:
+  - ../boutique.yaml
+evaluation_interval: 15s
+
+tests:
+  # 30 % d'erreurs sur payment : alerte après 2 min, pas avant
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{namespace="shop", service="payment", status="201"}'
+        values: '0+7x40'
+      - series: 'http_requests_total{namespace="shop", service="payment", status="500"}'
+        values: '0+3x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TauxErreurEleve
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: TauxErreurEleve
+        exp_alerts:
+          - exp_labels: { severity: critical, service: payment }
+            exp_annotations: { summary: "payment : 30% de réponses en erreur (5xx)" }
+
+  # 2 % d'erreurs : en dessous du seuil, aucune alerte
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{namespace="shop", service="orders", status="201"}'
+        values: '0+49x40'
+      - series: 'http_requests_total{namespace="shop", service="orders", status="500"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TauxErreurEleve
+        exp_alerts: []
+
+  # Toutes les requêtes du catalogue entre 1 et 2,5 s : alerte après 3 min
+  - interval: 15s
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{namespace="shop", service="catalog", le="1"}'
+        values: '0+0x40'
+      - series: 'http_request_duration_seconds_bucket{namespace="shop", service="catalog", le="2.5"}'
+        values: '0+10x40'
+      - series: 'http_request_duration_seconds_bucket{namespace="shop", service="catalog", le="+Inf"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: LatenceElevee
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: LatenceElevee
+        exp_alerts:
+          - exp_labels: { severity: warning, service: catalog }
+            exp_annotations: { summary: "catalog : latence p95 de 2.425s" }
+
+  # Un redémarrage à 1 min : alerte aussitôt, puis plus rien 5 min après
+  - interval: 15s
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="shop", pod="orders-abc", container="orders"}'
+        values: '0x3 1x40'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: PodRedemarre
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PodRedemarre
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: shop, pod: orders-abc, container: orders }
+            exp_annotations: { summary: "orders-abc (orders) a redémarré" }
+      - eval_time: 8m
+        alertname: PodRedemarre
+        exp_alerts: []
+
+  # Fuite mémoire : 240 Mi sur une limite de 256 Mi
+  - interval: 15s
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="shop", pod="orders-abc", container="orders"}'
+        values: '251658240x20'
+      - series: 'container_spec_memory_limit_bytes{namespace="shop", pod="orders-abc", container="orders"}'
+        values: '268435456x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MemoireProcheLimite
+        exp_alerts:
+          - exp_labels: { severity: warning, pod: orders-abc, container: orders }
+            exp_annotations: { summary: "orders-abc : 93.75% de sa limite mémoire" }
+
+  # Conteneur sans limite mémoire (limite à 0) : jamais d'alerte
+  - interval: 15s
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="shop", pod="x", container="x"}'
+        values: '251658240x20'
+      - series: 'container_spec_memory_limit_bytes{namespace="shop", pod="x", container="x"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MemoireProcheLimite
+        exp_alerts: []
+
+  # Image introuvable (mauvais déploiement) : alerte après 2 min
+  - interval: 15s
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="shop", pod="catalog-new", container="catalog", reason="ImagePullBackOff"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ConteneurBloque
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ConteneurBloque
+        exp_alerts:
+          - exp_labels: { severity: critical, pod: catalog-new, container: catalog, reason: ImagePullBackOff }
+            exp_annotations: { summary: "catalog-new bloqué : ImagePullBackOff" }
+
+  # Aucun exemplaire prêt sur 1 attendu
+  - interval: 15s
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="shop", deployment="payment"}'
+        values: '1x20'
+      - series: 'kube_deployment_status_replicas_available{namespace="shop", deployment="payment"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DeploiementIncomplet
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: shop, deployment: payment }
+            exp_annotations: { summary: "payment : 1 exemplaire(s) attendu(s), pas tous prêts" }

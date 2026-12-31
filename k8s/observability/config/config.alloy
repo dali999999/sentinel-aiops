@@ -65,9 +65,13 @@ discovery.relabel "metrics" {
 	}
 }
 
+// honor_labels : en cas de conflit, l'étiquette de la métrique l'emporte sur celle de la cible.
+// Indispensable pour kube-state-metrics : ses métriques décrivent d'AUTRES pods
+// (namespace="shop"), alors que la cible, elle, est dans « observability ».
 prometheus.scrape "pods" {
 	targets         = discovery.relabel.metrics.output
 	scrape_interval = "15s"
+	honor_labels    = true
 	forward_to      = [prometheus.remote_write.mimir.receiver]
 }
 

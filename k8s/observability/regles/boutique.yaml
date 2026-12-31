@@ -1,0 +1,76 @@
+# Alertes « classiques » de la boutique : des seuils fixes, écrits à la main.
+# C'est la référence de l'étape 6 : ce que ferait une équipe sans AIOps.
+# Chargées par le ruler de Mimir (une évaluation toutes les 15 s),
+# et testées en CI par promtool (regles/tests/boutique.test.yaml).
+groups:
+  - name: boutique
+    interval: 15s
+    rules:
+      # Plus de 5 % des réponses d'un service sont des erreurs serveur (5xx)
+      - alert: TauxErreurEleve
+        expr: |
+          sum by (service) (rate(http_requests_total{namespace="shop", status=~"5.."}[1m]))
+            / sum by (service) (rate(http_requests_total{namespace="shop"}[1m]))
+            > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} : {{ $value | humanizePercentage }} de réponses en erreur (5xx)"
+
+      # 5 % des requêtes d'un service prennent plus d'une seconde
+      - alert: LatenceElevee
+        expr: |
+          histogram_quantile(0.95,
+            sum by (service, le) (rate(http_request_duration_seconds_bucket{namespace="shop"}[1m]))
+          ) > 1
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} : latence p95 de {{ $value | humanizeDuration }}"
+
+      # Un conteneur a redémarré (crash, OOMKilled, sonde de vie en échec)
+      - alert: PodRedemarre
+        expr: increase(kube_pod_container_status_restarts_total{namespace="shop"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pod }} ({{ $labels.container }}) a redémarré"
+
+      # Un conteneur approche de sa limite mémoire : l'OOMKill est proche
+      - alert: MemoireProcheLimite
+        expr: |
+          max by (pod, container) (
+            container_memory_working_set_bytes{namespace="shop", container!=""}
+              / (container_spec_memory_limit_bytes{namespace="shop", container!=""} > 0)
+          ) > 0.9
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pod }} : {{ $value | humanizePercentage }} de sa limite mémoire"
+
+      # Un conteneur ne démarre pas (image introuvable, crash en boucle, secret manquant)
+      - alert: ConteneurBloque
+        expr: |
+          max by (pod, container, reason) (
+            kube_pod_container_status_waiting_reason{namespace="shop",
+              reason=~"ImagePullBackOff|ErrImagePull|CrashLoopBackOff|CreateContainerConfigError"}
+          ) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.pod }} bloqué : {{ $labels.reason }}"
+
+      # Un service tourne avec moins d'exemplaires prêts que prévu
+      - alert: DeploiementIncomplet
+        expr: |
+          kube_deployment_spec_replicas{namespace="shop"}
+            > kube_deployment_status_replicas_available{namespace="shop"}
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.deployment }} : {{ $value }} exemplaire(s) attendu(s), pas tous prêts"

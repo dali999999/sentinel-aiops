@@ -1,6 +1,7 @@
-# Grafana Mimir en mode monolithique (un seul processus, -target=all),
-# architecture « classique » : sans Kafka (ingest storage désactivé).
-target: all
+# Grafana Mimir en mode monolithique (un seul processus), architecture « classique » :
+# sans Kafka (ingest storage désactivé). « all » ne comprend pas l'Alertmanager :
+# on l'ajoute pour avoir, dans le même processus, les règles ET les alertes.
+target: all,alertmanager
 multitenancy_enabled: false # un seul « locataire » : la plateforme Sentinel
 
 server:
@@ -37,10 +38,19 @@ blocks_storage:
     # Par défaut, les blocs de moins de 10 h sont ignorés (on suppose les ingesters encore là).
     # Notre cluster est recréé à chaque session : la session d'avant n'existe QUE dans le bucket.
     ignore_blocks_within: 0s
+
+# Règles d'alerte et configuration de l'Alertmanager : lues dans des ConfigMaps
+# (donc dans Git, déployées par Argo CD), pas dans le bucket. Un changement
+# dans Git est relu à chaud (toutes les 30 s), sans redémarrer Mimir.
+# Le dossier contient un sous-dossier par « locataire » : « anonymous » (mode mono-locataire).
 ruler_storage:
-  storage_prefix: ruler
+  backend: local
+  local:
+    directory: /etc/mimir-regles
 alertmanager_storage:
-  storage_prefix: alertmanager
+  backend: local
+  local:
+    path: /etc/mimir-alertmanager
 
 compactor:
   data_dir: /data/compactor
@@ -58,8 +68,12 @@ store_gateway:
     replication_factor: 1
 ruler:
   rule_path: /data/ruler
+  alertmanager_url: http://localhost:8080/alertmanager # l'Alertmanager du même processus
+  poll_interval: 30s
 alertmanager:
   data_dir: /data/alertmanager
+  external_url: http://mimir.observability.svc:8080/alertmanager
+  poll_interval: 30s
   sharding_ring:
     replication_factor: 1
 
