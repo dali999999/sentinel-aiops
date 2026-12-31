@@ -61,7 +61,7 @@ smoke: ## Vérifie le cluster : nœuds, téléchargement d'image, IP de sortie
 down: init ## Nettoie ce que Kubernetes a créé, détruit tout, vérifie les oublis
 > @KUBECONFIG=$(KUBECFG) ./scripts/tls-backup.sh save || echo "⚠️  Certificat non sauvegardé : la prochaine session en redemandera un"
 > @./scripts/pre-destroy.sh $(TF_DIR)
-> @$(MY_IP_VAR); terraform -chdir=$(TF_DIR) destroy -var="$$ipvar"
+> @$(MY_IP_VAR); ./scripts/detruire.sh $(TF_DIR) -var="$$ipvar"
 > @rm -f $(KUBECFG)
 > @python3 scripts/check-orphans.py
 
