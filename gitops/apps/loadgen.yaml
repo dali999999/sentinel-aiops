@@ -1,0 +1,20 @@
+# Générateur de trafic : des clients simulés en continu (k6).
+# Sans trafic, une panne provoquée par le chaos (étape 6) resterait invisible.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loadgen
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/dali999999/sentinel-aiops.git
+    targetRevision: main
+    path: k8s/loadgen
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: loadgen
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

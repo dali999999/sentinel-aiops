@@ -11,6 +11,7 @@ resources:
   - payment.yaml
   - orders.yaml
   - frontend.yaml
+  - reassort.yaml
 
 # Script d'initialisation de PostgreSQL, transformé en ConfigMap
 configMapGenerator:

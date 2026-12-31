@@ -90,6 +90,9 @@ jobs:
           echo "::group::observability"
           kubectl kustomize k8s/observability | check -
           echo "::endgroup::"
+          echo "::group::loadgen"
+          kubectl kustomize k8s/loadgen | check -
+          echo "::endgroup::"
           echo "::group::platform"
           kubectl kustomize k8s/platform | check -
           echo "::endgroup::"

@@ -1,0 +1,51 @@
+# Réassort automatique : toutes les 5 minutes, chaque produit repasse à 100 unités
+# s'il est en dessous. Sans lui, les clients simulés videraient le stock en
+# quelques minutes et la boutique ne répondrait plus que « rupture » (409).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: reassort
+  labels:
+    app.kubernetes.io/name: reassort
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: reassort
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70 # utilisateur « postgres » de l'image Alpine
+            runAsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: psql
+              image: postgres:17-alpine
+              # L'utilisateur « catalog » ne peut toucher qu'à la base du catalogue
+              command: ["psql", "-v", "ON_ERROR_STOP=1", "-c",
+                        "UPDATE products SET stock = 100 WHERE stock < 100"]
+              env:
+                - { name: PGHOST, value: postgres }
+                - { name: PGUSER, value: catalog }
+                - { name: PGDATABASE, value: catalog }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: shop-secrets, key: CATALOG_DB_PASSWORD }
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits: { memory: 64Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
