@@ -189,3 +189,24 @@ def test_mode_proposer_aucune_action(cfg, fausse_mimir):
     assert kube.patchs == []
     proposee = next(l for l in lignes if l["evenement"] == "action_proposee")
     assert proposee["cible"] == "catalog" and "proposer" in proposee["raison"]
+
+
+def test_une_autre_panne_pendant_le_calme_est_un_nouvel_incident(cfg, fausse_mimir):
+    """Constaté le 01/01 : S2 (catalog) arrivée 2 min après la fin de S1 (payment) avait été
+    fusionnée avec S1 ; l'action « une par incident » étant déjà prise, catalog n'a jamais été réparé."""
+    mimir = fausse_mimir({
+        "erreurs": {"payment": lambda t: 0.15 if T0 <= t < T0 + 200 else 0.0},
+        "latence": {"catalog": lambda t: 2.0 if T0 + 260 <= t < T0 + 600 else 0.02},
+    })
+    kube = FausseKube()
+    sortie, horloge = io.StringIO(), Horloge(T0 - 60)
+    moteur = Moteur(agir(cfg), mimir, None, kube, object(), sortie, horloge)
+    while horloge.t <= T0 + 1000:
+        moteur.cycle()
+        horloge.t += cfg.pas_s
+    lignes = [json.loads(l) for l in sortie.getvalue().splitlines()]
+    ouverts = [l["incident"]["cause"] for l in lignes if l["evenement"] == "incident_ouvert"]
+    assert ouverts == ["payment", "catalog"]
+    assert kube.patchs == ["/apis/apps/v1/namespaces/shop/deployments/payment",
+                           "/apis/apps/v1/namespaces/shop/deployments/catalog"]
+    assert "action_inefficace" not in [l["evenement"] for l in lignes]
