@@ -1,5 +1,5 @@
 # Publication : déclenchée par un tag vX.Y.Z poussé sur un commit de main.
-# 1. construit les 4 images, 2. les scanne (Trivy), 3. les publie sur GHCR,
+# 1. construit les 5 images (4 services + Sentinel), 2. les scanne (Trivy), 3. les publie sur GHCR,
 # 4. ouvre la PR « déployer vX.Y.Z ». Fusionner cette PR = déployer.
 name: release
 
@@ -57,6 +57,7 @@ jobs:
           - { service: orders, extras: "[db]" }
           - { service: payment, extras: "" }
           - { service: frontend, extras: "" }
+          - { service: aiops, extras: "", context: sentinel } # Sentinel lui-même
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/sentinel-${{ matrix.service }}:${{ needs.prepare.outputs.version }}
     steps:
@@ -70,7 +71,7 @@ jobs:
       - name: Construire
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: apps
+          context: ${{ matrix.context || 'apps' }}
           build-args: |
             SERVICE=${{ matrix.service }}
             EXTRAS=${{ matrix.extras }}
@@ -131,6 +132,10 @@ jobs:
               -e "s#(image: sentinel/$s:).*#\1$VERSION#" \
               "k8s/shop/base/$s.yaml"
           done
+          sed -i -E \
+            -e "s#(app\.kubernetes\.io/version: )\"[^\"]+\"#\1\"$VERSION\"#" \
+            -e "s#(image: ghcr\.io/[^/]+/sentinel-aiops:).*#\1$VERSION#" \
+            sentinel/deploy/deployment.yaml
           git diff --stat
       - name: Commit, push et ouverture de la PR
         env:
@@ -146,6 +151,6 @@ jobs:
           git push origin "$branch"
           gh pr create --base main --head "$branch" \
             --title "déployer v$VERSION" \
-            --body "Images publiées et scannées sur GHCR : \`sentinel-{catalog,orders,payment,frontend}:$VERSION\`.
+            --body "Images publiées et scannées sur GHCR : \`sentinel-{catalog,orders,payment,frontend,aiops}:$VERSION\`.
 
           Fusionner cette PR met à jour les manifests de \`main\` : c'est le déploiement."

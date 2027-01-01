@@ -21,7 +21,7 @@ discovery.kubernetes "nodes" {
 }
 
 // ---------------------------------------------------------------- Métriques
-// Pods de la boutique, de l'observabilité et kube-state-metrics, sur leur port « http »
+// Pods de la boutique, de l'observabilité, de Sentinel et kube-state-metrics, sur leur port « http »
 discovery.relabel "metrics" {
 	targets = discovery.kubernetes.pods.targets
 
@@ -39,7 +39,7 @@ discovery.relabel "metrics" {
 
 	rule {
 		source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_part_of", "__meta_kubernetes_pod_label_app_kubernetes_io_name"]
-		regex         = "(sentinel-shop|sentinel-observability);.*|.*;kube-state-metrics"
+		regex         = "(sentinel-shop|sentinel-observability|sentinel-aiops);.*|.*;kube-state-metrics"
 		action        = "keep"
 	}
 

@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/version: "1.0.5"
+spec:
+  replicas: 1 # un seul cerveau : deux copies ouvriraient chacune leurs incidents
+  strategy:
+    type: Recreate # jamais deux Sentinel en même temps, même pendant une mise à jour
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sentinel
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sentinel
+    spec:
+      serviceAccountName: sentinel
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sentinel
+          # La version est mise à jour par la chaîne de release (PR « déployer vX.Y.Z »)
+          image: ghcr.io/dali999999/sentinel-aiops:1.0.5
+          ports:
+            - name: http # Alloy collecte /metrics sur ce port
+              containerPort: 8000
+          readinessProbe: # prêt tant que les cycles réussissent (Mimir joignable)
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe: # vivant tant que le serveur répond : redémarrer n'aiderait pas si Mimir est en panne
+            tcpSocket: { port: http }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/sentinel, readOnly: true }
+      volumes:
+        - name: config
+          configMap:
+            name: sentinel-config
