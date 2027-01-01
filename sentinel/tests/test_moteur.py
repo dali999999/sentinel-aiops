@@ -109,3 +109,17 @@ def test_serveur_metrics_et_sante(cfg, fausse_mimir):
             assert e.code == 503
     finally:
         serveur.shutdown()
+
+
+def test_une_anomalie_de_30_s_n_est_pas_un_incident(cfg, fausse_mimir):
+    """Constaté le 01/01 : 30 s d'erreurs pendant le déploiement de v1.0.5 -> « annuler v1.0.5 » !"""
+    mimir = fausse_mimir({"erreurs": {"orders": lambda t: 0.04 if T0 <= t < T0 + 20 else 0.0}})
+    sortie, horloge = io.StringIO(), Horloge(T0 - 60)
+    moteur = Moteur(cfg, mimir, sortie=sortie, horloge=horloge)
+    while horloge.t <= T0 + 300:
+        moteur.cycle()
+        horloge.t += cfg.pas_s
+    evenements = [json.loads(l)["evenement"] for l in sortie.getvalue().splitlines()]
+    assert "anomalie_passagere" in evenements
+    assert "incident_ouvert" not in evenements and "incident_clos" not in evenements
+    assert "sentinel_incidents_total 0" in moteur.metriques()

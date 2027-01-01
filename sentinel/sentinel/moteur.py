@@ -8,6 +8,9 @@ Toutes les 15 s :
      le corrélateur lit les logs (Loki) et les changements (Argo CD, Kubernetes, GitHub)
      et désigne la cause ; il recommence si de nouvelles anomalies arrivent ;
   4. l'incident est clos quand toutes ses anomalies sont terminées.
+     Si elles se terminent avant même l'analyse (moins de 45 s), ce n'était pas un
+     incident mais une anomalie passagère (ex. le redémarrage des pods pendant un
+     déploiement) : elle est journalisée, sans cause ni action proposée.
 
 Le registre des incidents, ce sont les logs JSON de Sentinel (lus par Loki) et ses
 métriques (lues par Mimir) : rien à stocker de plus, et tout survit à la destruction
@@ -107,7 +110,7 @@ class Moteur:
             else:
                 self.publier("anomalie_terminee", signal=a.signal, cible=a.service, message=a.message)
         for inc in list(self.ouverts):
-            if inc.a_reanalyser and t - inc.ouvert >= ATTENTE_ANALYSE_S:
+            if inc.actives and inc.a_reanalyser and t - inc.ouvert >= ATTENTE_ANALYSE_S:
                 self._analyser(inc, t)
             if not inc.actives:
                 self._clore(inc, t)
@@ -123,7 +126,6 @@ class Moteur:
                 inc.a_reanalyser = True
                 return
         self.compteur += 1
-        self.stats["incidents"] += 1
         self.ouverts.append(IncidentOuvert(self.compteur, a.debut, [a]))
 
     def _analyser(self, inc: IncidentOuvert, t: float) -> None:
@@ -147,14 +149,18 @@ class Moteur:
         inc.analyse = correler(self.cfg, inc.anomalies, trouves, changements)
         inc.analyse_a, inc.a_reanalyser = t, False
         nouvelle = precedente is None
+        if nouvelle:
+            self.stats["incidents"] += 1
         if nouvelle or precedente.cause.service != inc.analyse.cause.service or precedente.action != inc.analyse.action:
             self.publier("incident_ouvert" if nouvelle else "incident_mis_a_jour", "WARNING",
                          incident=self._resume(inc), sources_manquantes=manquant)
 
     def _clore(self, inc: IncidentOuvert, t: float) -> None:
-        if inc.analyse is None:
-            self._analyser(inc, t)
         self.ouverts.remove(inc)
+        if inc.analyse is None:
+            self.publier("anomalie_passagere", services=sorted(inc.services), duree_s=round(t - inc.ouvert),
+                         anomalies=[a.message for a in inc.anomalies])
+            return
         self.publier("incident_clos", incident=self._resume(inc), duree_s=round(t - inc.ouvert))
 
     # ------------------------------------------------------------ métriques (format Prometheus)
