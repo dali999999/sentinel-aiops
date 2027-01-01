@@ -1,0 +1,75 @@
+"""Lecture de sentinel.yaml : tout ce qui est propre à l'application surveillée."""
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+_DUREE = re.compile(r"^(\d+(?:\.\d+)?)(s|m|h)$")
+
+
+def duree(texte: str | int | float) -> float:
+    """« 15s », « 5m », « 1h » -> secondes."""
+    if isinstance(texte, (int, float)):
+        return float(texte)
+    m = _DUREE.match(texte.strip())
+    if not m:
+        raise ValueError(f"durée illisible : {texte!r} (exemples : 15s, 5m, 1h)")
+    return float(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+@dataclass(frozen=True)
+class Signal:
+    nom: str
+    type: str  # « ecart » ou « pente »
+    requete: str
+    etiquette: str
+    description: str = ""
+    unite: str = ""
+    # type « ecart »
+    ecart_min: float = 0.0
+    facteur_min: float = 1.0
+    z_min: float = 6.0
+    # type « pente »
+    fenetre_s: float = 180.0
+    horizon_s: float = 300.0
+    niveau_min: float = 0.5
+
+
+@dataclass(frozen=True)
+class Config:
+    application: str
+    namespace: str
+    mimir: str
+    services: dict[str, list[str]]
+    signaux: list[Signal]
+    pas_s: float = 15.0
+    reference_s: float = 3600.0
+    exclusion_s: float = 300.0
+    reference_min_s: float = 900.0
+    confirmations: int = 2
+    extra: dict = field(default_factory=dict)
+
+
+def charger(chemin: str | Path) -> Config:
+    brut = yaml.safe_load(Path(chemin).read_text())
+    ns = brut["namespace"]
+    det = brut.get("detection", {})
+    signaux = []
+    for nom, s in brut["signaux"].items():
+        if s["type"] not in ("ecart", "pente"):
+            raise ValueError(f"signal {nom} : type inconnu {s['type']!r} (ecart ou pente)")
+        signaux.append(Signal(
+            nom=nom, type=s["type"], requete=s["requete"].replace("$namespace", ns),
+            etiquette=s["etiquette"], description=s.get("description", ""), unite=s.get("unite", ""),
+            ecart_min=float(s.get("ecart_min", 0)), facteur_min=float(s.get("facteur_min", 1)),
+            z_min=float(s.get("z_min", 6)), fenetre_s=duree(s.get("fenetre", "3m")),
+            horizon_s=duree(s.get("horizon", "5m")), niveau_min=float(s.get("niveau_min", 0.5)),
+        ))
+    return Config(
+        application=brut["application"], namespace=ns, mimir=brut["sources"]["mimir"].rstrip("/"),
+        services={n: list((v or {}).get("depend_de", [])) for n, v in brut["services"].items()},
+        signaux=signaux, pas_s=duree(det.get("pas", "15s")), reference_s=duree(det.get("reference", "60m")),
+        exclusion_s=duree(det.get("exclusion", "5m")), reference_min_s=duree(det.get("reference_min", "15m")),
+        confirmations=int(det.get("confirmations", 2)),
+    )
