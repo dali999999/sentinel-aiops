@@ -9,8 +9,11 @@ c'est ce qui permet à un humain (et plus tard à l'agent LLM) de vérifier le r
   +2  il écrit un message d'erreur INTERNE nouveau (qui ne cite aucun autre service)
   +1  ses appels vers un service échouent alors que ce service va bien :
       le problème est de son côté (mauvaise adresse, configuration…)
-  +3  un déploiement le concernant a eu lieu dans les 10 min avant la panne
-      (+1,5 dans les 30 min ; +0,5 si ce déploiement est un revert)
+  +3  un déploiement CIBLÉ le concerne dans les 10 min avant la panne (+1,5 dans les 30 min)
+  +1  un déploiement qui touche TOUS les services (nouvelle version, code commun) :
+      suspect peu précis, qui ne suffit pas à proposer un revert
+  +0,5 si ce déploiement est un revert
+      Seul le suspect le plus fort compte pour chaque service (pas d'addition).
 
 Exemples tirés des incidents mesurés :
   S2 : frontend, orders et catalog sont lents ; seul catalog n'a aucune dépendance touchée -> catalog.
@@ -88,25 +91,31 @@ def correler(cfg: Config, anomalies: list[Anomalie], indices: list[Indice],
             candidat(i.service).ajouter(1, f"ses appels vers {autre} échouent alors que {autre} va bien "
                                            f"(« {i.modele} ») : problème de son côté")
 
-    suspects: dict[str, tuple[float, Changement]] = {}
+    suspects: dict[str, tuple[float, Changement, str]] = {}
+    tous = set(cfg.services)
     for ch in changements:
         if ch.type != "deploiement" or not (debut - FENETRE_S <= ch.t <= debut + 60):
             continue
-        points = 0.5 if ch.est_un_revert else (3 if debut - ch.t <= PROCHE_S else 1.5)
+        large = set(ch.services) >= tous and len(tous) > 1
+        delai = max(0, round(debut - ch.t))
+        quand = f"{delai // 60} min {delai % 60:02d} s" if delai >= 60 else f"{delai} s"
+        if ch.est_un_revert:
+            points, nature = 0.5, "un revert (retour à un état connu)"
+        elif large:
+            points, nature = 1, "un déploiement de TOUS les services (suspect peu précis)"
+        else:
+            points, nature = (3 if debut - ch.t <= PROCHE_S else 1.5), "un déploiement ciblé"
         for s in ch.services:
-            if s in candidats:
-                delai = max(0, round(debut - ch.t))
-                quand = f"{delai // 60} min {delai % 60:02d} s" if delai >= 60 else f"{delai} s"
-                nature = "un revert (retour à un état connu)" if ch.est_un_revert else "un déploiement"
-                candidat(s).ajouter(points, f"{nature} le concerne, {quand} avant la panne : {ch.resume}")
-                if s not in suspects or points > suspects[s][0]:
-                    suspects[s] = (points, ch)
+            if s in candidats and (s not in suspects or points > suspects[s][0]):
+                suspects[s] = (points, ch, f"{nature} le concerne, {quand} avant la panne : {ch.resume}")
+    for s, (points, _, raison) in suspects.items():
+        candidat(s).ajouter(points, raison)  # seul le suspect le plus fort compte
 
     classement = sorted(candidats.values(), key=lambda c: -c.score)
     cause = classement[0]
     ecart = cause.score - (classement[1].score if len(classement) > 1 else 0)
     confiance = "élevée" if ecart >= 3 else "moyenne" if ecart >= 1 else "faible"
-    suspect = suspects.get(cause.service, (0, None))[1]
+    suspect = suspects.get(cause.service, (0, None, ""))[1]
     if suspect and suspects[cause.service][0] >= 3 and suspect.commits:
         sha, titre = suspect.commits[-1]
         action = f"annuler le commit {sha[:7]} « {titre} » (git revert, par une PR)"
