@@ -7,6 +7,7 @@ namespace: shop # remplace $namespace dans les requêtes ci-dessous
 
 sources:
   mimir: http://mimir.observability.svc:8080/prometheus
+  loki: http://loki.observability.svc:3100
 
 # Les services surveillés et leurs dépendances (qui appelle qui).
 # Servira au corrélateur pour remonter jusqu'à la cause (frontend → orders → payment).
@@ -66,3 +67,15 @@ signaux:
     fenetre: 3m # pente calculée sur les 3 dernières minutes
     horizon: 5m # anomalie si la limite sera atteinte dans moins de 5 min…
     niveau_min: 0.5 # … et que le conteneur utilise déjà au moins la moitié de sa limite
+
+# Les logs d'erreur, regroupés en modèles (Drain) : quels messages sont nouveaux
+# ou en forte hausse au moment d'une panne ?
+logs:
+  requete: '{namespace="$namespace", level=~"ERROR|WARNING|CRITICAL"}'
+  fenetre: 5m # période examinée après le début d'une anomalie
+  min_occurrences: 3 # un message vu moins de 3 fois n'est pas un indice
+  facteur: 5 # « en forte hausse » = au moins 5 fois plus fréquent que d'habitude
+  ignorer:
+    # Le journal des interrupteurs de panne (outil de chaos, pas l'application) :
+    # Sentinel ne doit pas « tricher » en lisant la panne directement
+    - "^Fault configuration changed"

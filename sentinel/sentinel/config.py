@@ -50,6 +50,12 @@ class Config:
     recul_max_s: float = 86400.0
     pas_reference_s: float = 60.0
     confirmations: int = 2
+    loki: str = ""
+    logs_requete: str = ""
+    logs_fenetre_s: float = 300.0
+    logs_min_occurrences: int = 3
+    logs_facteur: float = 5.0
+    logs_ignorer: tuple[re.Pattern, ...] = ()
     extra: dict = field(default_factory=dict)
 
 
@@ -57,6 +63,7 @@ def charger(chemin: str | Path) -> Config:
     brut = yaml.safe_load(Path(chemin).read_text())
     ns = brut["namespace"]
     det = brut.get("detection", {})
+    logs = brut.get("logs", {})
     signaux = []
     for nom, s in brut["signaux"].items():
         if s["type"] not in ("ecart", "pente"):
@@ -75,4 +82,10 @@ def charger(chemin: str | Path) -> Config:
         exclusion_s=duree(det.get("exclusion", "5m")), reference_min_s=duree(det.get("reference_min", "15m")),
         recul_max_s=duree(det.get("recul_max", "24h")), pas_reference_s=duree(det.get("pas_reference", "60s")),
         confirmations=int(det.get("confirmations", 2)),
+        loki=brut["sources"].get("loki", "").rstrip("/"),
+        logs_requete=logs.get("requete", "").replace("$namespace", ns),
+        logs_fenetre_s=duree(logs.get("fenetre", "5m")),
+        logs_min_occurrences=int(logs.get("min_occurrences", 3)),
+        logs_facteur=float(logs.get("facteur", 5)),
+        logs_ignorer=tuple(re.compile(m) for m in logs.get("ignorer", [])),
     )
