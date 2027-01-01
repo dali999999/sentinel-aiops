@@ -26,7 +26,7 @@ from .changements import collecter
 from .config import Config
 from .correlateur import Incident, correler
 from .detecteur import Anomalie, Detecteur, Donnees, recuperer_actuel, recuperer_reference
-from .logs import indices
+from .logs import hors_periodes, indices
 
 RATTACHEMENT_S = 300  # une anomalie qui arrive dans les 5 min rejoint l'incident ouvert
 ATTENTE_ANALYSE_S = 45  # on laisse les services voisins réagir avant d'analyser
@@ -68,6 +68,7 @@ class Moteur:
         self.detecteur = Detecteur(cfg)
         self.donnees, self.reference_a = Donnees(), 0.0
         self.ouverts: list[IncidentOuvert] = []
+        self.passes: list[tuple[float, float]] = []  # (ouverture, clôture) des incidents clos
         self.compteur = 0
         self.stats = {"evaluations": 0, "erreurs": 0, "incidents": 0, "dernier_cycle": 0.0}
 
@@ -134,7 +135,8 @@ class Moteur:
         if self.loki:
             try:
                 fin_ref = inc.ouvert - self.cfg.exclusion_s
-                reference = self.loki.lignes(self.cfg.logs_requete, fin_ref - self.cfg.reference_s, fin_ref)
+                reference = hors_periodes(
+                    self.loki.lignes(self.cfg.logs_requete, fin_ref - self.cfg.reference_s, fin_ref), self.passes)
                 recentes = self.loki.lignes(self.cfg.logs_requete, inc.ouvert - 60, t)
                 trouves = indices(reference, recentes, self.cfg.reference_s, max(t - inc.ouvert + 60, 60),
                                   self.cfg.logs_ignorer, self.cfg.logs_min_occurrences, self.cfg.logs_facteur)
@@ -146,7 +148,8 @@ class Moteur:
             except Exception as e:
                 manquant.append(f"changements ({e})")
         precedente = inc.analyse
-        inc.analyse = correler(self.cfg, inc.anomalies, trouves, changements)
+        en_attente = {service: suite[-1].message for (_, service), suite in self.detecteur.anormaux.items() if suite}
+        inc.analyse = correler(self.cfg, inc.anomalies, trouves, changements, en_attente)
         inc.analyse_a, inc.a_reanalyser = t, False
         nouvelle = precedente is None
         if nouvelle:
@@ -157,6 +160,7 @@ class Moteur:
 
     def _clore(self, inc: IncidentOuvert, t: float) -> None:
         self.ouverts.remove(inc)
+        self.passes = [p for p in self.passes if t - p[1] < 2 * 3600] + [(inc.ouvert, t)]
         if inc.analyse is None:
             self.publier("anomalie_passagere", services=sorted(inc.services), duree_s=round(t - inc.ouvert),
                          anomalies=[a.message for a in inc.anomalies])

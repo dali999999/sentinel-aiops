@@ -71,6 +71,12 @@ def _analyser(ts_ns: int, brut: str, etiquettes: dict) -> Ligne:
                  d.get("level") or etiquettes.get("level", "?"), str(d.get("message", brut)))
 
 
+def hors_periodes(lignes: list[Ligne], periodes: list[tuple[float, float]], marge_s: float = 300) -> list[Ligne]:
+    """Retire les lignes écrites pendant un incident passé (et jusqu'à 5 min après) :
+    les erreurs d'une panne précédente ne doivent pas devenir « l'habitude »."""
+    return [l for l in lignes if not any(d <= l.t <= f + marge_s for d, f in periodes)]
+
+
 def indices(reference: list[Ligne], recentes: list[Ligne], duree_reference: float, duree_recente: float,
             ignorer: list[re.Pattern] = (), min_occurrences: int = 3, facteur: float = 5.0) -> list[Indice]:
     """Les modèles nouveaux ou en forte hausse, les plus parlants d'abord."""

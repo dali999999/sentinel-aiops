@@ -91,3 +91,12 @@ def test_une_nouvelle_version_de_toute_la_boutique_n_est_pas_annulee_d_office(cf
     assert inc.action.startswith("redémarrer payment")
     deploiements = [r for r in inc.cause.raisons if "déploiement" in r]
     assert len(deploiements) == 1 and deploiements[0].startswith("+1 un déploiement de TOUS les services")
+
+
+def test_un_service_pas_encore_confirme_n_est_pas_sain(cfg):
+    """Constaté le 01/01 : payment allait mal mais n'était pas encore confirmé ; orders a été accusé."""
+    inc = correler(cfg, [anomalie("orders")],
+                   [indice("orders", "Upstream error <NUM> from POST http://payment:8000/payments")], [],
+                   en_attente={"payment": "payment : part de réponses en erreur (5xx) à 15.0 %"})
+    assert inc.cause.service == "payment"
+    assert not any("alors que payment va bien" in r for c in [inc.cause, *inc.autres] for r in c.raisons)
