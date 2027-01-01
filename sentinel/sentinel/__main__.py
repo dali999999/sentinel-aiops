@@ -15,6 +15,9 @@ from datetime import datetime
 
 from . import config as configuration
 from .detecteur import Detecteur, Donnees, recuperer_actuel, recuperer_reference
+from .changements import avant, collecter
+from .github import GitHub
+from .kube import Kube
 from .logs import Loki, indices
 from .mimir import Mimir
 from .rejeu import incidents_a_rejouer, lire_journal, rejouer_incident
@@ -41,6 +44,8 @@ def commande_rejeu(args, cfg) -> None:
         sys.exit(f"Aucun incident « {args.mode} » rétabli dans {args.journal}")
     print(f"{'Scénario':<9}{'MTTD alertes':<15}{'MTTD Sentinel':<15}Premier signal")
     loki = Loki(args.loki or cfg.loki) if args.logs else None
+    changements = (collecter(cfg, Kube.depuis(args.kube or cfg.kubernetes), GitHub(cfg.depot))
+                   if args.changements else [])
     fausses = 0
     for inc in incidents:
         r = rejouer_incident(cfg, mimir, inc, journal, args.trace)
@@ -51,6 +56,9 @@ def commande_rejeu(args, cfg) -> None:
             print(f"{'':<9}⚠️  fausse alarme à {_heure(a.confirmee)} (avant la panne) : {a.message}")
         for a in r.incident_precedent:
             print(f"{'':<9}↩︎  {_heure(a.confirmee)}, fin de l'incident précédent : {a.message}")
+        for c in avant(changements, inc["t0"], cfg.changements_fenetre_s, apres_s=60):
+            print(f"{'':<9}🔧 {_heure(c.t)} ({_duree(inc['t0'] - c.t)} avant) {c.resume}"
+                  f" → concerne : {', '.join(c.services)}")
         if args.logs:
             for i in indices_de_l_incident(cfg, loki, inc)[:3]:
                 print(f"{'':<9}📄 {_heure(i.premier)} {i.resume}")
@@ -102,6 +110,9 @@ def main() -> None:
     r.add_argument("--scenario", help="rejouer un seul scénario (ex. S4)")
     r.add_argument("--logs", action="store_true", help="afficher aussi les messages d'erreur nouveaux (Loki)")
     r.add_argument("--loki", help="URL de Loki (remplace celle du fichier)")
+    r.add_argument("--changements", action="store_true",
+                   help="afficher aussi les déploiements et redémarrages précédant la panne")
+    r.add_argument("--kube", help="URL de l'API Kubernetes (ex. http://localhost:8001 avec kubectl proxy)")
     r.add_argument("--trace", metavar="SIGNAL:SERVICE",
                    help="afficher chaque jugement d'un signal (ex. latence:orders), pour régler la sensibilité")
     r.set_defaults(fonction=commande_rejeu)
