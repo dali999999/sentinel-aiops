@@ -101,3 +101,14 @@ logs:
     # Le journal des interrupteurs de panne (outil de chaos, pas l'application) :
     # Sentinel ne doit pas « tricher » en lisant la panne directement
     - "^Fault configuration changed"
+
+# Le remédiateur : Sentinel répare lui-même, dans les limites fixées ici.
+remediation:
+  mode: agir # observer (rien) | proposer (journalise l'action) | agir (l'exécute)
+  confiance_min: élevée # en dessous, il propose et un humain décide
+  actions:
+    redemarrer: [frontend, orders, catalog, payment] # jamais postgres
+    revert: false # l'annulation d'un commit arrivera avec la GitHub App de Sentinel
+  delai_par_service: 15m # au plus une action par service toutes les 15 min
+  max_par_heure: 3 # et 3 actions par heure en tout
+  verification: 5m # toujours en anomalie 5 min après l'action : un humain prend la main

@@ -22,9 +22,17 @@ class Kube:
             return cls(url, (COMPTE / "token").read_text().strip(), str(COMPTE / "ca.crt"))
         return cls(url)
 
-    def get(self, chemin: str) -> dict:
-        req = urllib.request.Request(self.url + chemin)
+    def _envoyer(self, req: urllib.request.Request) -> dict:
         if self.jeton:
             req.add_header("Authorization", f"Bearer {self.jeton}")
         with urllib.request.urlopen(req, timeout=self.delai_s, context=self.contexte) as r:
             return json.load(r)
+
+    def get(self, chemin: str) -> dict:
+        return self._envoyer(urllib.request.Request(self.url + chemin))
+
+    def patch(self, chemin: str, corps: dict) -> dict:
+        """Modification partielle (« strategic merge patch »), comme kubectl patch."""
+        return self._envoyer(urllib.request.Request(
+            self.url + chemin, data=json.dumps(corps).encode(), method="PATCH",
+            headers={"Content-Type": "application/strategic-merge-patch+json"}))

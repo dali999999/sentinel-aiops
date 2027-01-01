@@ -68,3 +68,10 @@ def test_dates_de_l_alertmanager_en_nanosecondes():
 def test_pannes_actives():
     assert chaos.pannes_actives({**chaos.ZERO, "memory_leak_mb_per_s": 10}) == {}
     assert chaos.pannes_actives({**chaos.ZERO, "latency_ms": 1500}) == {"latency_ms": 1500}
+
+
+def test_retablissement_automatique_apres_une_premiere_mesure_malade():
+    # sain pendant 30 s (la panne n'est pas encore visible), malade, puis sain pour de bon
+    points = [(t, not (30 <= t < 200)) for t in range(0, 400, 10)]
+    assert chaos.retablissement_auto(points, 60) == 200
+    assert chaos.retablissement_auto([(t, True) for t in range(0, 400, 10)], 60) is None

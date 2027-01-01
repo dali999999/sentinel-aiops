@@ -51,10 +51,11 @@ class Incident:
     confiance: str  # « élevée », « moyenne » ou « faible »
     autres: list[Candidat]
     suspect: Changement | None
-    action: str
+    action: str  # la phrase lisible
     anomalies: list[Anomalie]
     indices: list[Indice]
     contexte: str = ""  # ex. « démarrage du cluster »
+    plan: tuple[str, str] = ("", "")  # l'action exécutable : (« redemarrer », service) ou (« revert », commit)
 
 
 def services_cites(texte: str) -> set[str]:
@@ -124,9 +125,11 @@ def correler(cfg: Config, anomalies: list[Anomalie], indices: list[Indice],
     if suspect and suspects[cause.service][0] >= 3 and suspect.commits:
         sha, titre = suspect.commits[-1]
         action = f"annuler le commit {sha[:7]} « {titre} » (git revert, par une PR)"
+        plan = ("revert", sha)
     else:
         action = f"redémarrer {cause.service} (kubectl rollout restart deployment/{cause.service})"
+        plan = ("redemarrer", cause.service)
     demarrage = any(ch.type == "demarrage" and 0 <= debut - ch.t <= DEMARRAGE_S for ch in changements)
     return Incident(debut, sorted(touches), cause, confiance, classement[1:], suspect, action,
                     sorted(anomalies, key=lambda a: a.confirmee), indices,
-                    "démarrage du cluster il y a moins de 10 min" if demarrage else "")
+                    "démarrage du cluster il y a moins de 10 min" if demarrage else "", plan)

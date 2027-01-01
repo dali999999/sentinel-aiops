@@ -25,6 +25,15 @@ class FauxLoki:
 
 
 class FausseKube:
+    def __init__(self, echec=False):
+        self.patchs, self.echec = [], echec
+
+    def patch(self, chemin, corps):
+        if self.echec:
+            raise PermissionError("403 Forbidden")
+        self.patchs.append(chemin)
+        return {}
+
     def get(self, chemin):
         if "applications" in chemin:
             return {"metadata": {"name": "shop"}, "status": {"history": []}}
@@ -35,9 +44,11 @@ def s2(t):
     return 2.3 if T0 <= t < T0 + 300 else 0.02
 
 
-def lancer(cfg, fausse_mimir, duree, loki=None, kube=None):
-    mimir = fausse_mimir({"latence": {"catalog": s2, "orders": lambda t: 4.5 if T0 + 30 <= t < T0 + 300 else 0.24,
-                                      "frontend": lambda t: 2.4 if T0 <= t < T0 + 300 else 0.19}})
+def lancer(cfg, fausse_mimir, duree, loki=None, kube=None, fin_panne=300):
+    def panne(valeur, normale, debut=0):
+        return lambda t: valeur if T0 + debut <= t < T0 + fin_panne else normale
+    mimir = fausse_mimir({"latence": {"catalog": panne(2.3, 0.02), "orders": panne(4.5, 0.24, 30),
+                                      "frontend": panne(2.4, 0.19)}})
     sortie, horloge = io.StringIO(), Horloge(T0 - 60)
     moteur = Moteur(cfg, mimir, loki, kube, object() if kube else None, sortie, horloge)
     while horloge.t <= T0 + duree:
@@ -137,3 +148,44 @@ def test_une_rechute_pendant_la_reparation_reste_le_meme_incident(cfg, fausse_mi
         horloge.t += cfg.pas_s
     evenements = [json.loads(l)["evenement"] for l in sortie.getvalue().splitlines()]
     assert evenements.count("incident_ouvert") == 1 and evenements.count("incident_clos") == 1
+
+
+def agir(cfg):
+    import dataclasses
+    return dataclasses.replace(cfg, remediation_mode="agir")
+
+
+def test_sentinel_repare_puis_verifie(cfg, fausse_mimir):
+    kube = FausseKube()
+    moteur, lignes = lancer(agir(cfg), fausse_mimir, 600, FauxLoki(), kube)
+    assert kube.patchs == ["/apis/apps/v1/namespaces/shop/deployments/catalog"]  # une seule action
+    executee = next(l for l in lignes if l["evenement"] == "action_executee")
+    assert executee["cible"] == "catalog"
+    clos = next(l for l in lignes if l["evenement"] == "incident_clos")
+    assert clos["repare_par_sentinel"] is True
+    assert clos["incident"]["remediation"]["resultat"] == "réussie"
+    assert 'sentinel_actions_total{type="redemarrer",resultat="reussie"} 1' in moteur.metriques()
+
+
+def test_reparation_inefficace_un_humain_prend_la_main(cfg, fausse_mimir):
+    kube = FausseKube()
+    _, lignes = lancer(agir(cfg), fausse_mimir, 1100, FauxLoki(), kube, fin_panne=800)
+    evenements = [l["evenement"] for l in lignes]
+    assert "action_inefficace" in evenements and len(kube.patchs) == 1  # pas d'acharnement
+    clos = next(l for l in lignes if l["evenement"] == "incident_clos")
+    assert clos["repare_par_sentinel"] is False
+
+
+def test_action_refusee_par_kubernetes(cfg, fausse_mimir):
+    _, lignes = lancer(agir(cfg), fausse_mimir, 400, FauxLoki(), FausseKube(echec=True))
+    echouee = next(l for l in lignes if l["evenement"] == "action_echouee")
+    assert "403" in echouee["message"]
+
+
+def test_mode_proposer_aucune_action(cfg, fausse_mimir):
+    import dataclasses
+    kube = FausseKube()
+    _, lignes = lancer(dataclasses.replace(cfg, remediation_mode="proposer"), fausse_mimir, 400, FauxLoki(), kube)
+    assert kube.patchs == []
+    proposee = next(l for l in lignes if l["evenement"] == "action_proposee")
+    assert proposee["cible"] == "catalog" and "proposer" in proposee["raison"]

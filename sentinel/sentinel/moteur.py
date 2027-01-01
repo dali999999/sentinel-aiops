@@ -7,7 +7,9 @@ Toutes les 15 s :
   3. 45 s après l'ouverture (le temps que les services voisins réagissent aussi),
      le corrélateur lit les logs (Loki) et les changements (Argo CD, Kubernetes, GitHub)
      et désigne la cause ; il recommence si de nouvelles anomalies arrivent ;
-  4. l'incident est clos après 2 min sans aucune anomalie : pendant le redémarrage d'un
+  4. le remédiateur décide (garde-fous) et, s'il en a le droit, répare ; il vérifie
+     ensuite que les anomalies disparaissent, sinon il passe la main à un humain ;
+  5. l'incident est clos après 2 min sans aucune anomalie : pendant le redémarrage d'un
      service, l'ancien pod sert encore quelques secondes, et l'erreur « rechute » ;
      ce doit rester le même incident, pas un nouveau.
      Si elles se terminent avant même l'analyse (moins de 45 s), ce n'était pas un
@@ -29,6 +31,7 @@ from .config import Config
 from .correlateur import Incident, correler
 from .detecteur import Anomalie, Detecteur, Donnees, recuperer_actuel, recuperer_reference
 from .logs import hors_periodes, indices
+from .remediateur import Decision, Remediateur
 
 RATTACHEMENT_S = 300  # une anomalie qui arrive dans les 5 min rejoint l'incident ouvert
 CALME_AVANT_CLOTURE_S = 120  # 2 min sans anomalie avant de clore : une rechute reste le même incident
@@ -45,6 +48,9 @@ class IncidentOuvert:
     analyse_a: float = 0.0  # instant de la dernière analyse
     a_reanalyser: bool = True
     calme_depuis: float | None = None  # instant où la dernière anomalie s'est terminée
+    decision: Decision | None = None  # la dernière décision du remédiateur
+    action_a: float | None = None  # instant de l'action exécutée (une seule par incident)
+    reparation: str = ""  # « », « en vérification », « réussie », « inefficace », « échec »
 
     @property
     def services(self) -> set[str]:
@@ -75,6 +81,8 @@ class Moteur:
         self.passes: list[tuple[float, float]] = []  # (ouverture, clôture) des incidents clos
         self.compteur = 0
         self.stats = {"evaluations": 0, "erreurs": 0, "incidents": 0, "dernier_cycle": 0.0}
+        self.remediateur = Remediateur(cfg, kube) if kube else None
+        self.actions: dict[tuple[str, str], int] = {}  # (type, résultat) -> nombre
 
     # ------------------------------------------------------------ publication
     def publier(self, evenement: str, niveau: str = "INFO", **champs) -> None:
@@ -93,6 +101,10 @@ class Moteur:
                 "suspect": a.suspect.resume if a.suspect else None,
                 "indices": [i.resume for i in a.indices[:5]],
             })
+        if inc.decision:
+            resume["remediation"] = {"type": inc.decision.type, "cible": inc.decision.cible,
+                                     "executee": inc.action_a is not None, "raison": inc.decision.raison,
+                                     "resultat": inc.reparation}
         return resume
 
     # ------------------------------------------------------------ cycle
@@ -119,6 +131,13 @@ class Moteur:
                 inc.calme_depuis = None
                 if inc.a_reanalyser and t - inc.ouvert >= ATTENTE_ANALYSE_S:
                     self._analyser(inc, t)
+                if (inc.reparation == "en vérification"
+                        and t - inc.action_a >= self.cfg.remediation_verification_s):
+                    inc.reparation = "inefficace"
+                    self._compter(inc.decision.type, "inefficace")
+                    self.publier("action_inefficace", "ERROR", numero=inc.numero, type=inc.decision.type,
+                                 cible=inc.decision.cible,
+                                 message="toujours en anomalie après la réparation : un humain doit intervenir")
             elif inc.analyse is None:
                 self._clore(inc, t)  # terminée avant l'analyse : anomalie passagère
             else:
@@ -167,6 +186,34 @@ class Moteur:
         if nouvelle or precedente.cause.service != inc.analyse.cause.service or precedente.action != inc.analyse.action:
             self.publier("incident_ouvert" if nouvelle else "incident_mis_a_jour", "WARNING",
                          incident=self._resume(inc), sources_manquantes=manquant)
+        self._remedier(inc, t)
+
+    def _compter(self, type_: str, resultat: str) -> None:
+        self.actions[(type_, resultat)] = self.actions.get((type_, resultat), 0) + 1
+
+    def _remedier(self, inc: IncidentOuvert, t: float) -> None:
+        if not self.remediateur or inc.action_a is not None:
+            return  # une seule action par incident
+        decision = self.remediateur.decider(inc.analyse, t)
+        if decision == inc.decision:
+            return  # rien de nouveau à dire
+        inc.decision = decision
+        if not decision.executer:
+            self.publier("action_proposee", numero=inc.numero, type=decision.type, cible=decision.cible,
+                         raison=decision.raison)
+            return
+        try:
+            self.remediateur.executer(decision, inc.numero, t)
+        except Exception as e:
+            inc.action_a, inc.reparation = t, "échec"
+            self._compter(decision.type, "echec")
+            self.publier("action_echouee", "ERROR", numero=inc.numero, type=decision.type, cible=decision.cible,
+                         message=str(e))
+            return
+        inc.action_a, inc.reparation = t, "en vérification"
+        self._compter(decision.type, "executee")
+        self.publier("action_executee", "WARNING", numero=inc.numero, type=decision.type, cible=decision.cible,
+                     raison=decision.raison)
 
     def _clore(self, inc: IncidentOuvert, t: float) -> None:
         self.ouverts.remove(inc)
@@ -176,7 +223,11 @@ class Moteur:
                          anomalies=[a.message for a in inc.anomalies])
             return
         fin = inc.calme_depuis or t
-        self.publier("incident_clos", incident=self._resume(inc), duree_s=round(fin - inc.ouvert))
+        if inc.reparation == "en vérification":
+            inc.reparation = "réussie"
+            self._compter(inc.decision.type, "reussie")
+        self.publier("incident_clos", incident=self._resume(inc), duree_s=round(fin - inc.ouvert),
+                     repare_par_sentinel=inc.reparation == "réussie")
 
     # ------------------------------------------------------------ métriques (format Prometheus)
     def metriques(self) -> str:
@@ -201,11 +252,15 @@ class Moteur:
         ]
         for (signal, cible) in sorted(self.detecteur.actives):
             lignes.append(f'sentinel_anomalie_active{{signal="{signal}",cible="{cible}"}} 1')
+        lignes += ["# HELP sentinel_actions_total Actions du remédiateur, par type et résultat.",
+                   "# TYPE sentinel_actions_total counter"]
+        for (type_, resultat), n in sorted(self.actions.items()):
+            lignes.append(f'sentinel_actions_total{{type="{type_}",resultat="{resultat}"}} {n}')
         return "\n".join(lignes) + "\n"
 
     def boucle(self) -> None:
         self.publier("demarrage", application=self.cfg.application, services=sorted(self.cfg.services),
-                     signaux=[s.nom for s in self.cfg.signaux])
+                     signaux=[s.nom for s in self.cfg.signaux], remediation=self.cfg.remediation_mode)
         while True:
             debut = time.time()
             self.cycle()

@@ -75,9 +75,13 @@ def depuis_replicasets(replicasets: list[dict], cfg: Config) -> list[Changement]
         service, meta = proprietaires[0], rs["metadata"]
         t = date_iso(meta["creationTimestamp"])
         revision = meta.get("annotations", {}).get("deployment.kubernetes.io/revision", "?")
-        redemarre = rs["spec"]["template"]["metadata"].get("annotations", {}).get("kubectl.kubernetes.io/restartedAt")
+        annotations = rs["spec"]["template"]["metadata"].get("annotations", {})
+        redemarre = annotations.get("kubectl.kubernetes.io/restartedAt")
         if revision == "1":
             type_, resume = "demarrage", f"{service} : démarrage (révision 1)"
+        elif redemarre and abs(date_iso(redemarre) - t) < 120 and annotations.get("sentinel-aiops/incident"):
+            type_ = "redemarrage"
+            resume = f"{service} : redémarrage par Sentinel (incident n°{annotations['sentinel-aiops/incident']})"
         elif redemarre and abs(date_iso(redemarre) - t) < 120:
             type_, resume = "redemarrage", f"{service} : redémarrage manuel (kubectl rollout restart)"
         else:

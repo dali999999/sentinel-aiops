@@ -63,6 +63,13 @@ class Config:
     fichiers: dict[str, tuple[str, ...]] = field(default_factory=dict)
     fichiers_communs: tuple[str, ...] = ()
     changements_fenetre_s: float = 1800.0
+    remediation_mode: str = "proposer"  # observer | proposer | agir
+    remediation_confiance: str = "élevée"
+    remediation_redemarrer: tuple[str, ...] = ()
+    remediation_revert: bool = False
+    remediation_delai_service_s: float = 900.0
+    remediation_max_par_heure: int = 3
+    remediation_verification_s: float = 300.0
     extra: dict = field(default_factory=dict)
 
 
@@ -72,6 +79,9 @@ def charger(chemin: str | Path) -> Config:
     det = brut.get("detection", {})
     logs = brut.get("logs", {})
     sources = brut["sources"]
+    rem = brut.get("remediation", {})
+    if rem.get("mode", "proposer") not in ("observer", "proposer", "agir"):
+        raise ValueError(f"remediation.mode : {rem.get('mode')!r} (observer, proposer ou agir)")
     signaux = []
     for nom, s in brut["signaux"].items():
         if s["type"] not in ("ecart", "pente"):
@@ -103,4 +113,11 @@ def charger(chemin: str | Path) -> Config:
         fichiers={n: tuple((v or {}).get("fichiers", [])) for n, v in brut["services"].items()},
         fichiers_communs=tuple(brut.get("fichiers_communs", [])),
         changements_fenetre_s=duree(brut.get("changements", {}).get("fenetre", "30m")),
+        remediation_mode=rem.get("mode", "proposer"),
+        remediation_confiance=rem.get("confiance_min", "élevée"),
+        remediation_redemarrer=tuple(rem.get("actions", {}).get("redemarrer", [])),
+        remediation_revert=bool(rem.get("actions", {}).get("revert", False)),
+        remediation_delai_service_s=duree(rem.get("delai_par_service", "15m")),
+        remediation_max_par_heure=int(rem.get("max_par_heure", 3)),
+        remediation_verification_s=duree(rem.get("verification", "5m")),
     )
