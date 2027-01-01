@@ -4,7 +4,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from sentinel.logs import Ligne, Loki, indices
+from sentinel.logs import Ligne, Loki, hors_periodes, indices
 
 IGNORER = [re.compile("^Fault configuration changed")]
 
@@ -78,3 +78,12 @@ def test_client_loki_lit_par_lots_et_analyse_le_json():
         serveur.shutdown()
     assert len(lues) == 26 and lues[0] == Ligne(1.0, "orders", "ERROR", "erreur 1")
     assert lues[-1].message == "ligne brute, pas du JSON" and lues[-1].service == "orders"
+
+
+def test_les_erreurs_d_un_incident_precedent_ne_deviennent_pas_l_habitude():
+    """Deux S1 à 7 min d'écart : le message de payment doit rester « nouveau » la 2e fois."""
+    message = "Unhandled error while processing /payments: upstream returned an invalid response"
+    reference = lignes("payment", message, 40, debut=100)  # pendant l'incident précédent (100 -> 400)
+    recentes = lignes("payment", message, 20, debut=3000)
+    (i,) = indices(hors_periodes(reference, [(100, 400)]), recentes, 3600, 300, IGNORER)
+    assert i.nouveau and i.service == "payment"

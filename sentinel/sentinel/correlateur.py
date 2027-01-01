@@ -62,10 +62,13 @@ def services_cites(texte: str) -> set[str]:
 
 
 def correler(cfg: Config, anomalies: list[Anomalie], indices: list[Indice],
-             changements: list[Changement]) -> Incident:
+             changements: list[Changement], en_attente: dict[str, str] | None = None) -> Incident:
+    """en_attente : services dont une anomalie est en cours de confirmation (service -> message).
+    Sans cela, un service déjà malade mais pas encore confirmé passerait pour « sain »."""
+    en_attente = {s: m for s, m in (en_attente or {}).items() if s not in {a.service for a in anomalies}}
     debut = min(a.debut for a in anomalies)
     internes = {i.service for i in indices if i.nouveau and not services_cites(i.modele)}
-    touches = {a.service for a in anomalies} | internes
+    touches = {a.service for a in anomalies} | internes | set(en_attente)
     candidats: dict[str, Candidat] = {}
 
     def candidat(s: str) -> Candidat:
@@ -76,6 +79,8 @@ def correler(cfg: Config, anomalies: list[Anomalie], indices: list[Indice],
         propres = [a for a in anomalies if a.service == s]
         if propres:
             c.ajouter(2, f"en anomalie : {min(propres, key=lambda a: a.confirmee).message}")
+        elif s in en_attente:
+            c.ajouter(1, f"anomalie en cours de confirmation : {en_attente[s]}")
         dependances = [d for d in cfg.services.get(s, []) if d in touches]
         if dependances:
             c.ajouter(-1, f"dépend de {', '.join(dependances)}, lui-même touché : il subit peut-être")

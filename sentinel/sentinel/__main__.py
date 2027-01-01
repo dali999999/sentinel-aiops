@@ -16,7 +16,7 @@ from .changements import avant, collecter
 from .correlateur import correler
 from .github import GitHub
 from .kube import Kube
-from .logs import Loki, indices
+from .logs import Loki, hors_periodes, indices
 from .mimir import Mimir
 from .rejeu import incidents_a_rejouer, lire_journal, rejouer_incident
 
@@ -57,13 +57,13 @@ def commande_rejeu(args, cfg) -> None:
         for a in r.incident_precedent:
             print(f"{'':<9}↩︎  {_heure(a.confirmee)}, fin de l'incident précédent : {a.message}")
         if args.incident:
-            afficher_incident(cfg, r, indices_de_l_incident(cfg, loki, inc), changements)
+            afficher_incident(cfg, r, indices_de_l_incident(cfg, loki, inc, journal), changements)
             continue
         for c in avant(changements, inc["t0"], cfg.changements_fenetre_s, apres_s=60):
             print(f"{'':<9}🔧 {_heure(c.t)} ({_duree(inc['t0'] - c.t)} avant) {c.resume}"
                   f" → concerne : {', '.join(c.services)}")
         if args.logs:
-            for i in indices_de_l_incident(cfg, loki, inc)[:3]:
+            for i in indices_de_l_incident(cfg, loki, inc, journal)[:3]:
                 print(f"{'':<9}📄 {_heure(i.premier)} {i.resume}")
         for c in r.trace:
             score = f"score {c.score:5.1f}" if c.score is not None else ""
@@ -89,11 +89,12 @@ def afficher_incident(cfg, r, indices, changements) -> None:
     print(f"{marge}🛠  Action suggérée : {inc.action}")
 
 
-def indices_de_l_incident(cfg, loki, incident):
+def indices_de_l_incident(cfg, loki, incident, journal=()):
     """Les messages d'erreur nouveaux ou en hausse dans les premières minutes de l'incident."""
     t0 = incident["t0"]
     fin_ref = t0 - cfg.exclusion_s
-    reference = loki.lignes(cfg.logs_requete, fin_ref - cfg.reference_s, fin_ref)
+    autres = [(e["t0"], e.get("t3") or e["t0"] + 1800) for e in journal if e is not incident]
+    reference = hors_periodes(loki.lignes(cfg.logs_requete, fin_ref - cfg.reference_s, fin_ref), autres)
     recentes = loki.lignes(cfg.logs_requete, t0, t0 + cfg.logs_fenetre_s)
     return indices(reference, recentes, cfg.reference_s, cfg.logs_fenetre_s, cfg.logs_ignorer,
                    cfg.logs_min_occurrences, cfg.logs_facteur)
