@@ -30,7 +30,7 @@ spec:
       labels:
         app.kubernetes.io/name: frontend
         app.kubernetes.io/component: frontend
-        app.kubernetes.io/version: "1.0.10"
+        app.kubernetes.io/version: "1.0.11"
     spec:
       automountServiceAccountToken: false   # le service n'appelle pas l'API Kubernetes
       securityContext:
@@ -41,7 +41,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: frontend
-          image: sentinel/frontend:1.0.10
+          image: sentinel/frontend:1.0.11
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
