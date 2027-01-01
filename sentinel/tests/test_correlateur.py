@@ -70,10 +70,24 @@ def test_s3_un_revert_recent_n_est_pas_accuse(cfg):
 def test_un_deploiement_ancien_pese_moins(cfg):
     inc = correler(cfg, [anomalie("orders")], [], [deploiement("orders", 1500)])
     assert inc.action.startswith("redémarrer orders")  # 25 min avant : suspect, mais pas assez pour l'annuler
-    assert any(r.startswith("+1.5 un déploiement le concerne, 25 min") for r in inc.cause.raisons)
+    assert any(r.startswith("+1.5 un déploiement ciblé le concerne, 25 min") for r in inc.cause.raisons)
 
 
 def test_contexte_de_demarrage(cfg):
     demarrage = Changement(T0 - 90, "demarrage", tuple(cfg.services), "Argo CD : premier déploiement")
     inc = correler(cfg, [anomalie("frontend")], [], [demarrage])
     assert "démarrage du cluster" in inc.contexte
+
+
+def test_une_nouvelle_version_de_toute_la_boutique_n_est_pas_annulee_d_office(cfg):
+    """Constaté le 01/01 : panne S1 4 min après le déploiement de v1.0.6 -> « annuler v1.0.6 »."""
+    def version(avant_s, numero, sha):
+        return Changement(T0 - avant_s, "deploiement", tuple(cfg.services), f"Argo CD a déployé « deploy: v{numero} »",
+                          commits=((sha, f"deploy: v{numero}"),))
+    inc = correler(cfg, [anomalie("payment")],
+                   [indice("payment", "Unhandled error while processing /payments: upstream returned an invalid response")],
+                   [version(868, "1.0.5", "a54fa1200"), version(263, "1.0.6", "590372200")])
+    assert inc.cause.service == "payment"
+    assert inc.action.startswith("redémarrer payment")
+    deploiements = [r for r in inc.cause.raisons if "déploiement" in r]
+    assert len(deploiements) == 1 and deploiements[0].startswith("+1 un déploiement de TOUS les services")
