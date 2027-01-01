@@ -8,14 +8,36 @@ namespace: shop # remplace $namespace dans les requêtes ci-dessous
 sources:
   mimir: http://mimir.observability.svc:8080/prometheus
   loki: http://loki.observability.svc:3100
+  kubernetes: https://kubernetes.default.svc # depuis le PC : http://localhost:8001 (kubectl proxy)
+  depot: dali999999/sentinel-aiops # GitHub : pour savoir quels fichiers un déploiement a changés
+  argocd:
+    namespace: argocd
+    applications: [shop]
 
 # Les services surveillés et leurs dépendances (qui appelle qui).
 # Servira au corrélateur pour remonter jusqu'à la cause (frontend → orders → payment).
+# « fichiers » : ce qui, dans Git, concerne ce service (pour relier un déploiement à une panne).
 services:
-  frontend: { depend_de: [catalog, orders] }
-  orders: { depend_de: [catalog, payment] }
-  catalog: { depend_de: [] }
-  payment: { depend_de: [] }
+  frontend:
+    depend_de: [catalog, orders]
+    fichiers: [apps/frontend/, k8s/shop/base/frontend.yaml]
+  orders:
+    depend_de: [catalog, payment]
+    fichiers: [apps/orders/, k8s/shop/base/orders.yaml]
+  catalog:
+    depend_de: []
+    fichiers: [apps/catalog/, k8s/shop/base/catalog.yaml]
+  payment:
+    depend_de: []
+    fichiers: [apps/payment/, k8s/shop/base/payment.yaml]
+
+# Fichiers qui concernent tous les services (code commun, configuration, versions d'images)
+fichiers_communs: [apps/common/, apps/Dockerfile, apps/VERSION, k8s/shop/base/config.yaml,
+                   k8s/shop/base/kustomization.yaml, k8s/shop/overlays/ovh/]
+
+# Les changements récents (déploiements Argo CD, redémarrages) sont des suspects
+changements:
+  fenetre: 30m # un changement dans les 30 min avant une panne est suspect
 
 detection:
   pas: 15s # une évaluation toutes les 15 s

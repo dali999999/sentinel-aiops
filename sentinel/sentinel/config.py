@@ -56,6 +56,13 @@ class Config:
     logs_min_occurrences: int = 3
     logs_facteur: float = 5.0
     logs_ignorer: tuple[re.Pattern, ...] = ()
+    kubernetes: str = "https://kubernetes.default.svc"
+    depot: str = ""
+    argocd_namespace: str = "argocd"
+    argocd_applications: tuple[str, ...] = ()
+    fichiers: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    fichiers_communs: tuple[str, ...] = ()
+    changements_fenetre_s: float = 1800.0
     extra: dict = field(default_factory=dict)
 
 
@@ -64,6 +71,7 @@ def charger(chemin: str | Path) -> Config:
     ns = brut["namespace"]
     det = brut.get("detection", {})
     logs = brut.get("logs", {})
+    sources = brut["sources"]
     signaux = []
     for nom, s in brut["signaux"].items():
         if s["type"] not in ("ecart", "pente"):
@@ -88,4 +96,11 @@ def charger(chemin: str | Path) -> Config:
         logs_min_occurrences=int(logs.get("min_occurrences", 3)),
         logs_facteur=float(logs.get("facteur", 5)),
         logs_ignorer=tuple(re.compile(m) for m in logs.get("ignorer", [])),
+        kubernetes=sources.get("kubernetes", "https://kubernetes.default.svc").rstrip("/"),
+        depot=sources.get("depot", ""),
+        argocd_namespace=sources.get("argocd", {}).get("namespace", "argocd"),
+        argocd_applications=tuple(sources.get("argocd", {}).get("applications", [])),
+        fichiers={n: tuple((v or {}).get("fichiers", [])) for n, v in brut["services"].items()},
+        fichiers_communs=tuple(brut.get("fichiers_communs", [])),
+        changements_fenetre_s=duree(brut.get("changements", {}).get("fenetre", "30m")),
     )
