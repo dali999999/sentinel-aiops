@@ -47,6 +47,8 @@ class Config:
     reference_s: float = 3600.0
     exclusion_s: float = 300.0
     reference_min_s: float = 900.0
+    recul_max_s: float = 86400.0
+    pas_reference_s: float = 60.0
     confirmations: int = 2
     extra: dict = field(default_factory=dict)
 
@@ -71,5 +73,6 @@ def charger(chemin: str | Path) -> Config:
         services={n: list((v or {}).get("depend_de", [])) for n, v in brut["services"].items()},
         signaux=signaux, pas_s=duree(det.get("pas", "15s")), reference_s=duree(det.get("reference", "60m")),
         exclusion_s=duree(det.get("exclusion", "5m")), reference_min_s=duree(det.get("reference_min", "15m")),
+        recul_max_s=duree(det.get("recul_max", "24h")), pas_reference_s=duree(det.get("pas_reference", "60s")),
         confirmations=int(det.get("confirmations", 2)),
     )

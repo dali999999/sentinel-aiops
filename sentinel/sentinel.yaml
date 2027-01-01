@@ -18,9 +18,11 @@ services:
 
 detection:
   pas: 15s # une évaluation toutes les 15 s
-  reference: 60m # l'« habitude » est apprise sur la dernière heure…
-  exclusion: 5m # … sauf les 5 dernières minutes : une panne en cours ne devient pas « normale »
-  reference_min: 15m # en dessous de 15 min d'historique, Sentinel apprend encore et ne dit rien
+  reference: 60m # l'« habitude » = la dernière heure de données disponibles…
+  recul_max: 24h # … cherchée jusqu'à 24 h en arrière (le cluster est éteint la nuit, pas Mimir)
+  pas_reference: 60s # une valeur par minute pour l'habitude
+  exclusion: 5m # … sans les 5 dernières minutes : une panne en cours ne devient pas « normale »
+  reference_min: 15m # moins de 15 min d'historique : Sentinel apprend encore et ne dit rien
   confirmations: 2 # évaluations anormales d'affilée avant de déclarer une anomalie (30 s)
 
 # Les signaux suivis pour chaque service.
