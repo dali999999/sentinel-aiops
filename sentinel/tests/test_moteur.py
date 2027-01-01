@@ -1,0 +1,111 @@
+"""Le moteur en direct, sur une panne S2 simulée (latence de catalog qui se propage)."""
+import io
+import json
+import urllib.request
+
+from conftest import T0
+
+from sentinel.logs import Ligne
+from sentinel.moteur import Moteur, voisins
+from sentinel.serveur import demarrer
+
+
+class Horloge:
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class FauxLoki:
+    def lignes(self, requete, debut, fin):
+        return [Ligne(T0 + i, "catalog", "ERROR", "Database connection pool exhausted")
+                for i in range(5) if debut <= T0 + i <= fin]
+
+
+class FausseKube:
+    def get(self, chemin):
+        if "applications" in chemin:
+            return {"metadata": {"name": "shop"}, "status": {"history": []}}
+        return {"items": []}
+
+
+def s2(t):
+    return 2.3 if T0 <= t < T0 + 300 else 0.02
+
+
+def lancer(cfg, fausse_mimir, duree, loki=None, kube=None):
+    mimir = fausse_mimir({"latence": {"catalog": s2, "orders": lambda t: 4.5 if T0 + 30 <= t < T0 + 300 else 0.24,
+                                      "frontend": lambda t: 2.4 if T0 <= t < T0 + 300 else 0.19}})
+    sortie, horloge = io.StringIO(), Horloge(T0 - 60)
+    moteur = Moteur(cfg, mimir, loki, kube, object() if kube else None, sortie, horloge)
+    while horloge.t <= T0 + duree:
+        moteur.cycle()
+        horloge.t += cfg.pas_s
+    return moteur, [json.loads(l) for l in sortie.getvalue().splitlines()]
+
+
+def test_voisins(cfg):
+    assert voisins(cfg, "orders") == {"catalog", "payment", "frontend"}
+    assert voisins(cfg, "payment") == {"orders"}
+
+
+def test_un_seul_incident_sa_cause_puis_sa_cloture(cfg, fausse_mimir):
+    moteur, lignes = lancer(cfg, fausse_mimir, 600, FauxLoki(), FausseKube())
+    evenements = [l["evenement"] for l in lignes]
+    assert evenements.count("incident_ouvert") == 1 and evenements.count("incident_clos") == 1
+    ouvert = next(l for l in lignes if l["evenement"] == "incident_ouvert")["incident"]
+    assert ouvert["cause"] == "catalog" and ouvert["action"].startswith("redémarrer catalog")
+    assert set(ouvert["services"]) == {"catalog", "frontend", "orders"}
+    assert any("Database connection pool exhausted" in i for i in ouvert["indices"])
+    clos = next(l for l in lignes if l["evenement"] == "incident_clos")
+    assert 300 <= clos["duree_s"] <= 360 and not moteur.ouverts
+    assert "sentinel_incidents_total 1" in moteur.metriques()
+
+
+def test_l_analyse_attend_que_les_voisins_reagissent(cfg, fausse_mimir):
+    _, lignes = lancer(cfg, fausse_mimir, 600)
+    ouvert = next(l for l in lignes if l["evenement"] == "incident_ouvert")
+    premiere_anomalie = next(l for l in lignes if l["evenement"] == "anomalie")
+    assert ouvert["ts"] > premiere_anomalie["ts"]  # 45 s plus tard : orders a eu le temps d'apparaître
+    assert "orders" in ouvert["incident"]["services"]
+
+
+def test_sources_manquantes_sans_arret(cfg, fausse_mimir):
+    class LokiEnPanne:
+        def lignes(self, *a):
+            raise ConnectionError("loki injoignable")
+    _, lignes = lancer(cfg, fausse_mimir, 120, LokiEnPanne())
+    ouvert = next(l for l in lignes if l["evenement"] == "incident_ouvert")
+    assert ouvert["incident"]["cause"] == "catalog"  # l'analyse se fait quand même, avec les métriques
+    assert "logs" in ouvert["sources_manquantes"][0]
+
+
+def test_mimir_injoignable(cfg):
+    class MimirEnPanne:
+        def plage(self, *a):
+            raise ConnectionError("mimir injoignable")
+    sortie = io.StringIO()
+    moteur = Moteur(cfg, MimirEnPanne(), sortie=sortie, horloge=Horloge(T0))
+    moteur.cycle()
+    assert json.loads(sortie.getvalue())["evenement"] == "erreur" and moteur.stats["erreurs"] == 1
+
+
+def test_serveur_metrics_et_sante(cfg, fausse_mimir):
+    moteur, _ = lancer(cfg, fausse_mimir, 30)
+    horloge = Horloge(moteur.stats["dernier_cycle"] + 10)
+    serveur = demarrer(moteur, 0, horloge)
+    url = f"http://127.0.0.1:{serveur.server_port}"
+    try:
+        metriques = urllib.request.urlopen(f"{url}/metrics").read().decode()
+        assert 'sentinel_anomalie_active{signal="latence",cible="catalog"} 1' in metriques
+        assert urllib.request.urlopen(f"{url}/health").status == 200
+        horloge.t += 600  # plus aucun cycle depuis 10 min
+        try:
+            urllib.request.urlopen(f"{url}/health")
+            raise AssertionError("aurait dû répondre 503")
+        except urllib.error.HTTPError as e:
+            assert e.code == 503
+    finally:
+        serveur.shutdown()

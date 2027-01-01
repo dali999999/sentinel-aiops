@@ -1,0 +1,19 @@
+# Sentinel : détection, corrélation et (bientôt) remédiation des incidents de la boutique.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sentinel
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/dali999999/sentinel-aiops.git
+    targetRevision: main
+    path: sentinel
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sentinel
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

@@ -1,0 +1,61 @@
+# Les droits de Sentinel : LECTURE SEULE, et seulement ce dont il a besoin.
+# (Le droit de redémarrer viendra avec le remédiateur, limité aux Deployments de shop.)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sentinel
+  namespace: sentinel
+---
+# Dans la boutique : voir les pods, les ReplicaSets (nouvelles versions, redémarrages) et les Deployments
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sentinel-lecture
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [replicasets, deployments]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sentinel-lecture
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sentinel-lecture
+subjects:
+  - kind: ServiceAccount
+    name: sentinel
+    namespace: sentinel
+---
+# Dans Argo CD : lire l'historique des déploiements de la boutique, rien d'autre
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sentinel-lecture
+  namespace: argocd
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [shop]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sentinel-lecture
+  namespace: argocd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sentinel-lecture
+subjects:
+  - kind: ServiceAccount
+    name: sentinel
+    namespace: sentinel

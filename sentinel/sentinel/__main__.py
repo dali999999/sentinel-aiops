@@ -1,20 +1,17 @@
 """Ligne de commande de Sentinel.
 
     python -m sentinel rejeu      [--mimir URL]   rejoue le détecteur sur les incidents mesurés
-    python -m sentinel surveiller [--mimir URL]   surveillance en direct (affiche les anomalies)
+    python -m sentinel surveiller [--mimir URL]   surveillance en direct : incidents, cause, action
 
 Depuis le PC, avec un port-forward vers Mimir :
     kubectl -n observability port-forward svc/mimir 8080:8080 &
     python -m sentinel rejeu --mimir http://localhost:8080/prometheus
 """
 import argparse
-import json
 import sys
-import time
 from datetime import datetime
 
 from . import config as configuration
-from .detecteur import Detecteur, Donnees, recuperer_actuel, recuperer_reference
 from .changements import avant, collecter
 from .correlateur import correler
 from .github import GitHub
@@ -103,22 +100,13 @@ def indices_de_l_incident(cfg, loki, incident):
 
 
 def commande_surveiller(args, cfg) -> None:
-    mimir, det = Mimir(args.mimir or cfg.mimir), Detecteur(cfg)
-    print(f"👁  Surveillance de « {cfg.application} » : {len(cfg.services)} services, "
-          f"{len(cfg.signaux)} signaux, une évaluation toutes les {cfg.pas_s:g} s", flush=True)
-    donnees, reference_a = Donnees(), 0.0
-    while True:
-        t = time.time()
-        try:
-            if t - reference_a >= 300:  # l'habitude change lentement : relue toutes les 5 min
-                donnees.reference, reference_a = recuperer_reference(cfg, mimir, t, t), t
-            donnees.actuel = recuperer_actuel(cfg, mimir, t, t)
-            for evenement, a in det.evaluer(donnees, t):
-                print(json.dumps({"evenement": evenement, "heure": _heure(t), "signal": a.signal,
-                                  "service": a.service, "message": a.message}, ensure_ascii=False), flush=True)
-        except Exception as e:  # Mimir injoignable un instant : on réessaie au tour suivant
-            print(json.dumps({"evenement": "erreur", "heure": _heure(t), "message": str(e)}), flush=True)
-        time.sleep(max(0.0, cfg.pas_s - (time.time() - t)))
+    """Sentinel en direct : détection, incidents, corrélation ; /metrics et /health sur --port."""
+    from .moteur import Moteur
+    from .serveur import demarrer
+    moteur = Moteur(cfg, Mimir(args.mimir or cfg.mimir), Loki(args.loki or cfg.loki),
+                    Kube.depuis(args.kube or cfg.kubernetes), GitHub(cfg.depot))
+    demarrer(moteur, args.port)
+    moteur.boucle()
 
 
 def main() -> None:
@@ -142,8 +130,11 @@ def main() -> None:
     r.add_argument("--trace", metavar="SIGNAL:SERVICE",
                    help="afficher chaque jugement d'un signal (ex. latence:orders), pour régler la sensibilité")
     r.set_defaults(fonction=commande_rejeu)
-    sous.add_parser("surveiller", parents=[commun],
-                    help="surveillance en direct").set_defaults(fonction=commande_surveiller)
+    v = sous.add_parser("surveiller", parents=[commun], help="surveillance en direct (le mode du pod)")
+    v.add_argument("--loki", help="URL de Loki (remplace celle du fichier)")
+    v.add_argument("--kube", help="URL de l'API Kubernetes (ex. http://localhost:8001 avec kubectl proxy)")
+    v.add_argument("--port", type=int, default=8000, help="port de /metrics et /health")
+    v.set_defaults(fonction=commande_surveiller)
     args = p.parse_args()
     args.fonction(args, configuration.charger(args.config))
 

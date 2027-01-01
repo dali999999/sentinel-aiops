@@ -1,0 +1,5 @@
+tests/
+deploy/
+kustomization.yaml
+**/__pycache__
+*.egg-info

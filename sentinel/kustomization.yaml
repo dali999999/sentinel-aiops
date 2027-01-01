@@ -1,0 +1,22 @@
+# Sentinel dans le cluster (déployé par Argo CD : gitops/apps/sentinel.yaml).
+# Ce fichier est à la racine de sentinel/ pour que la configuration (sentinel.yaml)
+# soit à la fois celle du code, des tests et du cluster : un seul fichier, pas de copie.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Pas de « namespace: » global : les droits de lecture vivent dans shop et argocd
+
+resources:
+  - deploy/namespace.yaml
+  - deploy/rbac.yaml
+  - deploy/deployment.yaml
+
+# Modifier sentinel.yaml change le nom du ConfigMap, donc redémarre Sentinel avec la nouvelle configuration
+configMapGenerator:
+  - name: sentinel-config
+    namespace: sentinel
+    files: [sentinel.yaml]
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: sentinel-aiops
+    includeTemplates: true
