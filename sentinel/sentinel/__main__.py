@@ -15,6 +15,7 @@ from datetime import datetime
 
 from . import config as configuration
 from .detecteur import Detecteur, Donnees, recuperer_actuel, recuperer_reference
+from .logs import Loki, indices
 from .mimir import Mimir
 from .rejeu import incidents_a_rejouer, lire_journal, rejouer_incident
 
@@ -39,6 +40,7 @@ def commande_rejeu(args, cfg) -> None:
     if not incidents:
         sys.exit(f"Aucun incident « {args.mode} » rétabli dans {args.journal}")
     print(f"{'Scénario':<9}{'MTTD alertes':<15}{'MTTD Sentinel':<15}Premier signal")
+    loki = Loki(args.loki or cfg.loki) if args.logs else None
     fausses = 0
     for inc in incidents:
         r = rejouer_incident(cfg, mimir, inc, journal, args.trace)
@@ -49,10 +51,23 @@ def commande_rejeu(args, cfg) -> None:
             print(f"{'':<9}⚠️  fausse alarme à {_heure(a.confirmee)} (avant la panne) : {a.message}")
         for a in r.incident_precedent:
             print(f"{'':<9}↩︎  {_heure(a.confirmee)}, fin de l'incident précédent : {a.message}")
+        if args.logs:
+            for i in indices_de_l_incident(cfg, loki, inc)[:3]:
+                print(f"{'':<9}📄 {_heure(i.premier)} {i.resume}")
         for c in r.trace:
             score = f"score {c.score:5.1f}" if c.score is not None else ""
             print(f"{'':<9}{_heure(c.t)} {'🔴' if c.anormal else '·'} {score} {c.message}")
     print(f"\nFausses alarmes dans les 10 min précédant les pannes : {fausses}")
+
+
+def indices_de_l_incident(cfg, loki, incident):
+    """Les messages d'erreur nouveaux ou en hausse dans les premières minutes de l'incident."""
+    t0 = incident["t0"]
+    fin_ref = t0 - cfg.exclusion_s
+    reference = loki.lignes(cfg.logs_requete, fin_ref - cfg.reference_s, fin_ref)
+    recentes = loki.lignes(cfg.logs_requete, t0, t0 + cfg.logs_fenetre_s)
+    return indices(reference, recentes, cfg.reference_s, cfg.logs_fenetre_s, cfg.logs_ignorer,
+                   cfg.logs_min_occurrences, cfg.logs_facteur)
 
 
 def commande_surveiller(args, cfg) -> None:
@@ -85,6 +100,8 @@ def main() -> None:
     r.add_argument("--journal", default="mesures/incidents.jsonl")
     r.add_argument("--mode", default="sans-sentinel")
     r.add_argument("--scenario", help="rejouer un seul scénario (ex. S4)")
+    r.add_argument("--logs", action="store_true", help="afficher aussi les messages d'erreur nouveaux (Loki)")
+    r.add_argument("--loki", help="URL de Loki (remplace celle du fichier)")
     r.add_argument("--trace", metavar="SIGNAL:SERVICE",
                    help="afficher chaque jugement d'un signal (ex. latence:orders), pour régler la sensibilité")
     r.set_defaults(fonction=commande_rejeu)
