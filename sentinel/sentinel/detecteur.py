@@ -9,9 +9,15 @@ Deux façons de juger un signal (voir sentinel.yaml) :
 
 Une anomalie n'est déclarée qu'après plusieurs évaluations anormales d'affilée
 (« confirmations »), et close après autant d'évaluations normales.
+
+D'où vient l'habitude ? Des dernières données DISPONIBLES (jusqu'à 24 h en arrière),
+et pas seulement de la dernière heure : le cluster est détruit chaque soir, mais Mimir
+garde l'historique dans son bucket. Dès le démarrage, Sentinel connaît donc la boutique.
+Les périodes où une anomalie était en cours sont retirées de l'habitude : une panne
+ne doit jamais devenir « normale », même si une autre la suit de près.
 """
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .config import Config, Signal
 from .mimir import Serie
@@ -87,27 +93,44 @@ def _entre(serie: Serie, debut: float, fin: float) -> list[float]:
     return [v for t, v in serie if debut < t <= fin]
 
 
+@dataclass
+class Donnees:
+    """Pour chaque signal : les séries récentes (pas fin) et l'historique d'apprentissage (pas large)."""
+    actuel: dict[str, dict[str, Serie]] = field(default_factory=dict)
+    reference: dict[str, dict[str, Serie]] = field(default_factory=dict)
+
+
 class Detecteur:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.anormaux: dict[tuple[str, str], list[Constat]] = {}  # série d'évaluations anormales en cours
         self.normaux: dict[tuple[str, str], int] = {}
         self.actives: dict[tuple[str, str], Anomalie] = {}
+        self.periodes: dict[tuple[str, str], list[tuple[float, float]]] = {}  # anomalies passées et en cours
 
-    def constater(self, series: dict[str, dict[str, Serie]], t: float) -> list[Constat]:
-        """Juge chaque signal de chaque service à l'instant t, à partir des séries (passé compris)."""
+    def _hors_anomalies(self, cle: tuple[str, str], t: float) -> bool:
+        return not any(d <= t <= f for d, f in self.periodes.get(cle, []))
+
+    def habitude(self, cle: tuple[str, str], serie: Serie, t: float) -> list[float]:
+        """Les dernières valeurs disponibles avant t - exclusion, hors périodes d'anomalie."""
+        cfg = self.cfg
+        limite, recul = t - cfg.exclusion_s, t - cfg.recul_max_s
+        utiles = [v for ti, v in serie if recul < ti <= limite and self._hors_anomalies(cle, ti)]
+        return utiles[-int(cfg.reference_s // cfg.pas_reference_s):]
+
+    def constater(self, donnees: Donnees, t: float) -> list[Constat]:
+        """Juge chaque signal de chaque service à l'instant t."""
         cfg, constats = self.cfg, []
         for s in cfg.signaux:
-            for service, serie in series.get(s.nom, {}).items():
+            for service, serie in donnees.actuel.get(s.nom, {}).items():
                 if service not in cfg.services:
                     continue
                 actuels = _entre(serie, t - 2 * cfg.pas_s, t)
                 if not actuels:
                     continue  # pas de donnée fraîche : on ne juge pas
                 if s.type == "ecart":
-                    fin_ref = t - cfg.exclusion_s
-                    historique = _entre(serie, fin_ref - cfg.reference_s, fin_ref)
-                    if len(historique) * cfg.pas_s < cfg.reference_min_s:
+                    historique = self.habitude((s.nom, service), donnees.reference.get(s.nom, {}).get(service, []), t)
+                    if len(historique) * cfg.pas_reference_s < cfg.reference_min_s:
                         continue  # encore en apprentissage
                     valeur = actuels[-1]
                     anormal, score, habitude = ecart(valeur, historique, s)
@@ -124,10 +147,10 @@ class Detecteur:
                     constats.append(Constat(s.nom, service, t, anormal, niveau, secondes, None, message))
         return constats
 
-    def evaluer(self, series: dict[str, dict[str, Serie]], t: float) -> list[tuple[str, Anomalie]]:
+    def evaluer(self, donnees: Donnees, t: float) -> list[tuple[str, Anomalie]]:
         """Événements à l'instant t : (« debut », anomalie) ou (« fin », anomalie)."""
         evenements = []
-        for c in self.constater(series, t):
+        for c in self.constater(donnees, t):
             cle = (c.signal, c.service)
             if c.anormal:
                 self.normaux[cle] = 0
@@ -136,6 +159,7 @@ class Detecteur:
                 if cle not in self.actives and len(suite) >= self.cfg.confirmations:
                     a = Anomalie(c.signal, c.service, suite[0].t, t, c.message, c.valeur, c.reference, c.score)
                     self.actives[cle] = a
+                    self.periodes.setdefault(cle, []).append((a.debut, float("inf")))
                     evenements.append(("debut", a))
             else:
                 self.anormaux.pop(cle, None)
@@ -144,11 +168,27 @@ class Detecteur:
                     if self.normaux[cle] >= self.cfg.confirmations:
                         a = self.actives.pop(cle)
                         a.fin = t
+                        self.periodes[cle][-1] = (a.debut, t)
                         evenements.append(("fin", a))
         return evenements
 
 
-def recuperer(cfg: Config, mimir, debut: float, fin: float) -> dict[str, dict[str, Serie]]:
-    """Toutes les séries utiles entre debut et fin, historique d'apprentissage compris."""
-    marge = cfg.reference_s + cfg.exclusion_s + 2 * cfg.pas_s
-    return {s.nom: mimir.plage(s.requete, debut - marge, fin, cfg.pas_s, s.etiquette) for s in cfg.signaux}
+def recuperer_actuel(cfg: Config, mimir, debut: float, fin: float) -> dict[str, dict[str, Serie]]:
+    """Les séries récentes (pas fin), une requête par signal."""
+    series = {}
+    for s in cfg.signaux:
+        recent = max(2 * cfg.pas_s, s.fenetre_s if s.type == "pente" else 0) + cfg.pas_s
+        series[s.nom] = mimir.plage(s.requete, debut - recent, fin, cfg.pas_s, s.etiquette)
+    return series
+
+
+def recuperer_reference(cfg: Config, mimir, debut: float, fin: float) -> dict[str, dict[str, Serie]]:
+    """L'historique d'apprentissage (pas large, jusqu'à recul_max en arrière)."""
+    return {s.nom: mimir.plage(s.requete, debut - cfg.recul_max_s, fin - cfg.exclusion_s,
+                               cfg.pas_reference_s, s.etiquette)
+            for s in cfg.signaux if s.type == "ecart"}
+
+
+def recuperer(cfg: Config, mimir, debut: float, fin: float) -> Donnees:
+    """Tout ce qu'il faut pour évaluer entre debut et fin."""
+    return Donnees(recuperer_actuel(cfg, mimir, debut, fin), recuperer_reference(cfg, mimir, debut, fin))

@@ -26,7 +26,8 @@ def test_s4_base_lente_sous_le_seuil_classique(cfg, fausse_mimir):
     a = debuts[0]
     assert (a.signal, a.service) == ("latence", "orders")
     assert T0 <= a.confirmee <= T0 + 2 * cfg.pas_s  # détectée en 30 s au plus
-    assert "850 ms" in a.message and "habituellement 2" in a.message  # 20 ms environ
+    assert "850 ms" in a.message
+    assert 0.015 < a.reference < 0.025  # l'habitude apprise : 20 ms environ
 
 
 def test_un_pic_isole_n_est_pas_une_anomalie(cfg, fausse_mimir):
@@ -93,3 +94,29 @@ def test_saturation():
     assert round(niveau, 2) == 0.95 and round(secondes) == 5
     assert saturation([(t, 0.6) for t in range(0, 60, 15)])[1] is None
     assert saturation([(t, 0.6 - 0.001 * t) for t in range(0, 60, 15)])[1] is None
+
+
+def test_une_panne_qui_suit_une_autre_de_pres_est_vue(cfg, fausse_mimir):
+    """Comme S4 juste après S2 : la latence de la panne précédente ne devient pas l'habitude."""
+    def latence(t):
+        if T0 - 1200 <= t < T0 - 360:
+            return 4.5  # incident précédent (14 min)
+        return 0.85 if t >= T0 else 0.24
+    mimir = fausse_mimir({"latence": {"orders": latence}})
+    evenements = derouler(cfg, mimir, T0 - 3900, T0 + 300)
+    apres = [a for a in premiers(evenements) if a.confirmee >= T0]
+    assert len(apres) == 1 and apres[0].confirmee <= T0 + 2 * cfg.pas_s
+    assert "habituellement 240 ms" in apres[0].message
+
+
+def test_l_habitude_vient_de_la_session_precedente(cfg, fausse_mimir):
+    """Cluster éteint pendant 4 h puis rallumé 5 min avant la panne : Mimir se souvient."""
+    def latence(t):
+        if T0 - 5 * 3600 <= t < T0 - 4 * 3600:
+            return 0.02  # session précédente
+        if t < T0 - 300:
+            return None  # cluster éteint : aucune donnée
+        return 0.02 if t < T0 else 1.5
+    mimir = fausse_mimir({"latence": {"catalog": latence}})
+    (a,) = premiers(derouler(cfg, mimir, T0 - 240, T0 + 300))
+    assert a.service == "catalog" and a.confirmee <= T0 + 2 * cfg.pas_s
