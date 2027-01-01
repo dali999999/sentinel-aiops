@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinel-aiops"
+version = "0.1.0"
+description = "Sentinel : détection d'anomalies, corrélation, analyse et remédiation d'incidents Kubernetes"
+requires-python = ">=3.12"
+dependencies = ["pyyaml==6.0.3"]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[project.scripts]
+sentinel = "sentinel.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["sentinel*"]

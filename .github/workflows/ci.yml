@@ -40,6 +40,10 @@ jobs:
         run: python -m pytest -q apps/common
       - name: Tests du script de chaos
         run: python -m pytest -q scripts/tests
+      - name: Tests de Sentinel
+        run: |
+          pip install -e "sentinel[test]"
+          python -m pytest -q sentinel/tests
       - name: Compilation des services
         run: python -m py_compile apps/{catalog,orders,payment,frontend}/main.py
 

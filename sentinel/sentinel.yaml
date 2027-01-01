@@ -1,0 +1,66 @@
+# -----------------------------------------------------------------------------
+# Configuration de Sentinel pour la boutique.
+# Pour surveiller une autre application, c'est ce fichier qui change, pas le code.
+# -----------------------------------------------------------------------------
+application: boutique
+namespace: shop # remplace $namespace dans les requêtes ci-dessous
+
+sources:
+  mimir: http://mimir.observability.svc:8080/prometheus
+
+# Les services surveillés et leurs dépendances (qui appelle qui).
+# Servira au corrélateur pour remonter jusqu'à la cause (frontend → orders → payment).
+services:
+  frontend: { depend_de: [catalog, orders] }
+  orders: { depend_de: [catalog, payment] }
+  catalog: { depend_de: [] }
+  payment: { depend_de: [] }
+
+detection:
+  pas: 15s # une évaluation toutes les 15 s
+  reference: 60m # l'« habitude » est apprise sur la dernière heure…
+  exclusion: 5m # … sauf les 5 dernières minutes : une panne en cours ne devient pas « normale »
+  reference_min: 15m # en dessous de 15 min d'historique, Sentinel apprend encore et ne dit rien
+  confirmations: 2 # évaluations anormales d'affilée avant de déclarer une anomalie (30 s)
+
+# Les signaux suivis pour chaque service.
+#   ecart : la valeur actuelle est-elle très loin de l'habitude du service ?
+#           (écart robuste : médiane et MAD, peu sensibles aux pics isolés)
+#   pente : au rythme actuel, combien de temps avant d'atteindre 100 % ?
+signaux:
+  erreurs:
+    type: ecart
+    description: part de réponses en erreur (5xx)
+    unite: "%"
+    etiquette: service
+    requete: >-
+      (sum by (service) (rate(http_requests_total{namespace="$namespace", status=~"5.."}[1m]))
+        or sum by (service) (rate(http_requests_total{namespace="$namespace"}[1m])) * 0)
+      / sum by (service) (rate(http_requests_total{namespace="$namespace"}[1m]))
+    ecart_min: 0.02 # au moins 2 points de pourcentage de plus que d'habitude
+    z_min: 6
+
+  latence:
+    type: ecart
+    description: latence p95
+    unite: s
+    etiquette: service
+    requete: >-
+      histogram_quantile(0.95, sum by (service, le)
+        (rate(http_request_duration_seconds_bucket{namespace="$namespace"}[1m])))
+    ecart_min: 0.1 # au moins 100 ms de plus que d'habitude…
+    facteur_min: 2 # … et au moins deux fois l'habitude
+    z_min: 6
+
+  memoire:
+    type: pente
+    description: mémoire utilisée / limite
+    unite: "%"
+    etiquette: container # le conteneur porte le nom du service
+    requete: >-
+      max by (container) (
+        container_memory_working_set_bytes{namespace="$namespace", container!=""}
+          / (container_spec_memory_limit_bytes{namespace="$namespace", container!=""} > 0))
+    fenetre: 3m # pente calculée sur les 3 dernières minutes
+    horizon: 5m # anomalie si la limite sera atteinte dans moins de 5 min…
+    niveau_min: 0.5 # … et que le conteneur utilise déjà au moins la moitié de sa limite
