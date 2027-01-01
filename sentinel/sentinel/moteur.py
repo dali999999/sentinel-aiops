@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from .changements import collecter
 from .config import Config
 from .correlateur import Incident, correler
-from .detecteur import Anomalie, Detecteur, Donnees, recuperer_actuel, recuperer_reference
+from .detecteur import Anomalie, Detecteur, Donnees, periodes, recuperer_actuel, recuperer_reference
 from .logs import hors_periodes, indices
 from .remediateur import Decision, Remediateur
 
@@ -37,6 +37,11 @@ RATTACHEMENT_S = 300  # une anomalie qui arrive dans les 5 min rejoint l'inciden
 CALME_AVANT_CLOTURE_S = 120  # 2 min sans anomalie avant de clore : une rechute reste le même incident
 ATTENTE_ANALYSE_S = 45  # on laisse les services voisins réagir avant d'analyser
 REFERENCE_TOUTES_S = 300  # l'habitude change lentement : relue toutes les 5 min
+
+# La mémoire de Sentinel, c'est sa propre métrique dans Mimir : au démarrage, il y relit
+# quand chaque service était en anomalie, pour ne pas apprendre une panne comme « normale »
+# (constaté le 01/01 : après un redémarrage, 30 min d'une panne non réparée étaient devenues l'habitude).
+MEMOIRE = 'label_join(max by (signal, cible) (sentinel_anomalie_active), "cle", ":", "signal", "cible")'
 
 
 @dataclass
@@ -72,7 +77,7 @@ def _iso(t: float) -> str:
 
 class Moteur:
     def __init__(self, cfg: Config, mimir, loki=None, kube=None, github=None, sortie=sys.stdout,
-                 horloge=time.time):
+                 horloge=time.time, github_app=None):
         self.cfg, self.mimir, self.loki, self.kube, self.github = cfg, mimir, loki, kube, github
         self.sortie, self.horloge = sortie, horloge
         self.detecteur = Detecteur(cfg)
@@ -80,8 +85,9 @@ class Moteur:
         self.ouverts: list[IncidentOuvert] = []
         self.passes: list[tuple[float, float]] = []  # (ouverture, clôture) des incidents clos
         self.compteur = 0
+        self.memoire_relue = False
         self.stats = {"evaluations": 0, "erreurs": 0, "incidents": 0, "dernier_cycle": 0.0}
-        self.remediateur = Remediateur(cfg, kube) if kube else None
+        self.remediateur = Remediateur(cfg, kube, github_app) if kube else None
         self.actions: dict[tuple[str, str], int] = {}  # (type, résultat) -> nombre
 
     # ------------------------------------------------------------ publication
@@ -108,9 +114,23 @@ class Moteur:
         return resume
 
     # ------------------------------------------------------------ cycle
+    def relire_memoire(self, t: float) -> None:
+        """Au démarrage : les périodes d'anomalie passées, relues dans Mimir."""
+        series = self.mimir.plage(MEMOIRE, t - self.cfg.recul_max_s, t, self.cfg.pas_reference_s, "cle")
+        total = 0
+        for cle, points in series.items():
+            signal, _, cible = cle.partition(":")
+            anciennes = periodes(points, self.cfg.pas_reference_s)
+            self.detecteur.periodes.setdefault((signal, cible), []).extend(anciennes)
+            total += len(anciennes)
+        self.publier("memoire_relue", periodes=total, series=sorted(series))
+
     def cycle(self) -> None:
         t = self.horloge()
         try:
+            if not self.memoire_relue:
+                self.relire_memoire(t)
+                self.memoire_relue = True
             if t - self.reference_a >= REFERENCE_TOUTES_S:
                 self.donnees.reference = recuperer_reference(self.cfg, self.mimir, t, t)
                 self.reference_a = t
@@ -132,7 +152,7 @@ class Moteur:
                 if inc.a_reanalyser and t - inc.ouvert >= ATTENTE_ANALYSE_S:
                     self._analyser(inc, t)
                 cible_malade = any(x.service == inc.decision.cible for x in inc.actives) if inc.decision else False
-                if (inc.reparation == "en vérification" and cible_malade
+                if (inc.reparation == "en vérification" and cible_malade and inc.decision.type != "revert"
                         and t - inc.action_a >= self.cfg.remediation_verification_s):
                     inc.reparation = "inefficace"
                     self._compter(inc.decision.type, "inefficace")
@@ -213,17 +233,21 @@ class Moteur:
                          raison=decision.raison)
             return
         try:
-            self.remediateur.executer(decision, inc.numero, t)
+            a = inc.analyse
+            explication = f"cause {a.cause.service} (confiance {a.confiance}) ; " + " ; ".join(a.cause.raisons)
+            detail = self.remediateur.executer(decision, inc.numero, t, explication)
         except Exception as e:
             inc.action_a, inc.reparation = t, "échec"
             self._compter(decision.type, "echec")
             self.publier("action_echouee", "ERROR", numero=inc.numero, type=decision.type, cible=decision.cible,
                          message=str(e))
             return
-        inc.action_a, inc.reparation = t, "en vérification"
+        # Un revert attend la fusion de sa PR par un humain : pas de délai de vérification
+        inc.action_a = t
+        inc.reparation = "PR ouverte, fusion par un humain" if decision.type == "revert" else "en vérification"
         self._compter(decision.type, "executee")
         self.publier("action_executee", "WARNING", numero=inc.numero, type=decision.type, cible=decision.cible,
-                     raison=decision.raison)
+                     raison=decision.raison, detail=detail)
 
     def _clore(self, inc: IncidentOuvert, t: float) -> None:
         self.ouverts.remove(inc)
@@ -233,11 +257,11 @@ class Moteur:
                          anomalies=[a.message for a in inc.anomalies])
             return
         fin = inc.calme_depuis or t
-        if inc.reparation == "en vérification":
-            inc.reparation = "réussie"
+        if inc.reparation in ("en vérification", "PR ouverte, fusion par un humain"):
+            inc.reparation = "réussie" if inc.decision.type == "redemarrer" else "réussie (PR fusionnée par un humain)"
             self._compter(inc.decision.type, "reussie")
         self.publier("incident_clos", incident=self._resume(inc), duree_s=round(fin - inc.ouvert),
-                     repare_par_sentinel=inc.reparation == "réussie")
+                     repare_par_sentinel=inc.reparation.startswith("réussie"))
 
     # ------------------------------------------------------------ métriques (format Prometheus)
     def metriques(self) -> str:

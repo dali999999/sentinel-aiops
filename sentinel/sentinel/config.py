@@ -70,6 +70,7 @@ class Config:
     remediation_delai_service_s: float = 900.0
     remediation_max_par_heure: int = 3
     remediation_verification_s: float = 300.0
+    remediation_github_app: str = ""  # dossier du secret monté (app-id, private-key.pem)
     extra: dict = field(default_factory=dict)
 
 
@@ -120,4 +121,5 @@ def charger(chemin: str | Path) -> Config:
         remediation_delai_service_s=duree(rem.get("delai_par_service", "15m")),
         remediation_max_par_heure=int(rem.get("max_par_heure", 3)),
         remediation_verification_s=duree(rem.get("verification", "5m")),
+        remediation_github_app=rem.get("github_app", ""),
     )

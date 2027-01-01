@@ -47,7 +47,13 @@ spec:
             capabilities: { drop: ["ALL"] }
           volumeMounts:
             - { name: config, mountPath: /etc/sentinel, readOnly: true }
+            - { name: github, mountPath: /var/run/secrets/sentinel-github, readOnly: true }
       volumes:
         - name: config
           configMap:
             name: sentinel-config
+        # La clé de la GitHub App (revert par PR) ; sans elle, Sentinel propose le revert sans l'exécuter
+        - name: github
+          secret:
+            secretName: sentinel-github
+            optional: true

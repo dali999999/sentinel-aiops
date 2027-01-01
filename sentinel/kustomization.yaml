@@ -9,6 +9,7 @@ resources:
   - deploy/namespace.yaml
   - deploy/rbac.yaml
   - deploy/deployment.yaml
+  - deploy/github.sealed.yaml # clé de la GitHub App, chiffrée (make seal-github-app)
 
 # Modifier sentinel.yaml change le nom du ConfigMap, donc redémarre Sentinel avec la nouvelle configuration
 configMapGenerator:

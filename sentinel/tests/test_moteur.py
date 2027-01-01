@@ -210,3 +210,64 @@ def test_une_autre_panne_pendant_le_calme_est_un_nouvel_incident(cfg, fausse_mim
     assert kube.patchs == ["/apis/apps/v1/namespaces/shop/deployments/payment",
                            "/apis/apps/v1/namespaces/shop/deployments/catalog"]
     assert "action_inefficace" not in [l["evenement"] for l in lignes]
+
+
+def test_apres_un_redemarrage_sentinel_se_souvient_des_pannes_passees(cfg, fausse_mimir):
+    """Constaté le 01/01 : Sentinel redémarré après 35 min de S2 non réparé ; la latence de 2 s
+    était devenue « l'habitude » de catalog, et le S2 suivant est passé inaperçu."""
+    def latence(t):
+        if T0 - 3000 <= t < T0 - 900:  # panne passée, jamais réparée (35 min)
+            return 2.3
+        return 2.3 if t >= T0 else 0.02
+
+    def memoire(t):  # ce que Sentinel avait publié dans Mimir à l'époque : sa métrique d'anomalie
+        return 1.0 if T0 - 2940 <= t < T0 - 900 else None
+
+    def scenario(avec_memoire):
+        fonctions = {"latence": {"catalog": latence}}
+        if avec_memoire:
+            fonctions["sentinel"] = {"latence:catalog": memoire}
+        sortie, horloge = io.StringIO(), Horloge(T0 - 60)
+        moteur = Moteur(cfg, fausse_mimir(fonctions), sortie=sortie, horloge=horloge)  # tout neuf
+        while horloge.t <= T0 + 120:
+            moteur.cycle()
+            horloge.t += cfg.pas_s
+        return [json.loads(l) for l in sortie.getvalue().splitlines()]
+
+    sans = scenario(avec_memoire=False)
+    assert not any(l["evenement"] == "anomalie" for l in sans)  # le défaut d'origine, reproduit
+    avec = scenario(avec_memoire=True)
+    assert next(l for l in avec if l["evenement"] == "memoire_relue")["periodes"] == 1
+    assert any(l["evenement"] == "anomalie" and l["cible"] == "catalog" for l in avec)
+
+
+def test_un_revert_attend_l_humain_sans_etre_juge_inefficace(cfg, fausse_mimir, monkeypatch):
+    """S5 : Sentinel ouvre la PR de revert ; tant qu'un humain ne l'a pas fusionnée, la panne
+    continue. Ce n'est pas un échec de Sentinel : l'incident reste « PR ouverte »."""
+    from sentinel.remediateur import Decision, Remediateur
+
+    class FausseApp:
+        prs = []
+
+        def ouvrir_pr_de_revert(self, sha, explication):
+            self.prs.append(sha)
+            return "https://github.com/x/y/pull/9"
+
+    app = FausseApp()
+    monkeypatch.setattr(Remediateur, "decider",
+                        lambda self, inc, t: Decision("revert", "c2", True, "déploiement fautif"))
+    original = Moteur.__init__
+
+    def avec_app(self, *a, **k):
+        original(self, *a, **k, github_app=app)
+    monkeypatch.setattr(Moteur, "__init__", avec_app)
+    kube = FausseKube()
+    _, lignes = lancer(agir(cfg), fausse_mimir, 1100, FauxLoki(), kube, fin_panne=800)
+    evenements = [l["evenement"] for l in lignes]
+    assert app.prs == ["c2"] and kube.patchs == []  # une seule PR, aucun redémarrage
+    assert "action_inefficace" not in evenements
+    executee = next(l for l in lignes if l["evenement"] == "action_executee")
+    assert executee["detail"] == "https://github.com/x/y/pull/9"
+    clos = next(l for l in lignes if l["evenement"] == "incident_clos")
+    assert clos["incident"]["remediation"]["resultat"] == "réussie (PR fusionnée par un humain)"
+    assert clos["repare_par_sentinel"] is True

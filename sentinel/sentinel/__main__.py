@@ -104,8 +104,10 @@ def commande_surveiller(args, cfg) -> None:
     """Sentinel en direct : détection, incidents, corrélation ; /metrics et /health sur --port."""
     from .moteur import Moteur
     from .serveur import demarrer
+    from .githubapp import GitHubApp
+    app = GitHubApp.depuis_dossier(cfg.depot, cfg.remediation_github_app) if cfg.remediation_github_app else None
     moteur = Moteur(cfg, Mimir(args.mimir or cfg.mimir), Loki(args.loki or cfg.loki),
-                    Kube.depuis(args.kube or cfg.kubernetes), GitHub(cfg.depot))
+                    Kube.depuis(args.kube or cfg.kubernetes), GitHub(cfg.depot), github_app=app)
     demarrer(moteur, args.port)
     moteur.boucle()
 
