@@ -62,25 +62,58 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository_owner }}/sentinel-${{ matrix.service }}:${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Refuser d'écraser une version déjà publiée
+      # Connexion AVANT la vérification : sans elle, « introuvable » et « accès refusé »
+      # se confondent, et la vérification laissait passer une image déjà publiée
+      # (constaté le 01/01 : 4 images de v1.0.10 republiées lors d'une relance).
+      - name: Connexion à GHCR (3 essais, GHCR refuse parfois la première)
+        env:
+          JETON: ${{ secrets.GITHUB_TOKEN }}
+          ACTEUR: ${{ github.actor }}
         run: |
-          if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
-            echo "::error::$IMAGE existe déjà : une version publiée ne se modifie jamais"; exit 1
+          for essai in 1 2 3; do
+            echo "$JETON" | docker login ghcr.io -u "$ACTEUR" --password-stdin >/dev/null && exit 0
+            echo "Refus passager de GHCR, nouvel essai dans 5 s ($essai/3)"; sleep 5
+          done
+          exit 1
+      - name: Version déjà publiée ?
+        id: existe
+        run: |
+          # Trois cas, et toute erreur inattendue ARRÊTE la publication (jamais à l'aveugle) :
+          #  - absente                         -> on construit et on publie ;
+          #  - présente, construite à partir de CE commit -> relance d'une release : rien à refaire ;
+          #  - présente, autre commit          -> refus : une version publiée ne se modifie jamais.
+          if sortie=$(docker buildx imagetools inspect "$IMAGE" --format '{{ json .Image.Config.Labels }}' 2>&1); then
+            commit=$(echo "$sortie" | jq -r '."org.opencontainers.image.revision" // "inconnu"')
+            if [ "$commit" = "$GITHUB_SHA" ]; then
+              echo "::notice::$IMAGE est déjà publiée pour ce même commit (relance) : rien à refaire"
+              echo "publiee=oui" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "::error::$IMAGE existe déjà (commit $commit) : une version publiée ne se modifie jamais"; exit 1
+          fi
+          if grep -qiE 'not found|manifest unknown|name unknown' <<< "$sortie"; then
+            echo "publiee=non" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Impossible de vérifier si $IMAGE existe déjà : $sortie"; exit 1
           fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.existe.outputs.publiee == 'non'
       - name: Construire
+        if: steps.existe.outputs.publiee == 'non'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context || 'apps' }}
           build-args: |
             SERVICE=${{ matrix.service }}
             EXTRAS=${{ matrix.extras }}
+          # Le commit d'origine, inscrit dans l'image : c'est ce que lit l'étape « déjà publiée ? »
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           tags: ${{ env.IMAGE }}
           load: true
           push: false
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
       - name: Scanner (bloque sur faille CRITICAL corrigeable)
+        if: steps.existe.outputs.publiee == 'non'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: ${{ env.TRIVY_VERSION }}
@@ -89,12 +122,8 @@ jobs:
           severity: CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publier (3 essais, GHCR refuse parfois le premier envoi)
+        if: steps.existe.outputs.publiee == 'non'
         run: |
           for try in 1 2 3; do
             docker push --quiet "$IMAGE" && exit 0

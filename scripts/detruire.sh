@@ -12,6 +12,10 @@
 # Les nouveaux essais sont sans question (-auto-approve) : la destruction a déjà
 # été acceptée, et il ne reste qu'une partie du même plan.
 #
+# Si OVH n'a toujours pas fini après tous les essais, et qu'AUCUN Load Balancer
+# n'existe plus, ses rattachements orphelins sont détachés de force
+# (scripts/detacher-lb.py), puis on réessaie une dernière fois.
+#
 # Usage : scripts/detruire.sh <dossier terraform> [options de terraform destroy…]
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -38,5 +42,8 @@ for i in $(seq 1 "$ESSAIS"); do
   sleep "$PAUSE"
   if detruire "${options[@]}"; then exit 0; fi
 done
-echo "❌ Le réseau est toujours utilisé après ${ESSAIS} essais : vérifier avec 'make orphans'."
+grep -q "ResourceInUse" "$erreurs" || exit 1
+echo "⏳ Toujours bloqué après ${ESSAIS} essais : détachement forcé des rattachements orphelins"
+if ${DETACHER:-python3 "$(dirname "$0")/detacher-lb.py"} "$erreurs" && detruire "${options[@]}"; then exit 0; fi
+echo "❌ Le réseau est toujours utilisé : vérifier avec 'make orphans'."
 exit 1

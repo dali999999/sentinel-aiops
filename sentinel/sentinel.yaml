@@ -108,7 +108,8 @@ remediation:
   confiance_min: élevée # en dessous, il propose et un humain décide
   actions:
     redemarrer: [frontend, orders, catalog, payment] # jamais postgres
-    revert: false # l'annulation d'un commit arrivera avec la GitHub App de Sentinel
+    revert: true # ouvre une PR de revert (jamais fusionnée par Sentinel) ; exige la GitHub App
+  github_app: /var/run/secrets/sentinel-github # app-id et private-key.pem (SealedSecret)
   delai_par_service: 15m # au plus une action par service toutes les 15 min
   max_par_heure: 3 # et 3 actions par heure en tout
   verification: 5m # toujours en anomalie 5 min après l'action : un humain prend la main

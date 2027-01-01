@@ -173,6 +173,18 @@ class Detecteur:
         return evenements
 
 
+def periodes(points: Serie, pas: float) -> list[tuple[float, float]]:
+    """Des instants où une anomalie était active -> des périodes (début, fin).
+    Deux points séparés de plus de 2 pas appartiennent à deux périodes différentes."""
+    resultat: list[tuple[float, float]] = []
+    for t, _ in sorted(points):
+        if resultat and t - resultat[-1][1] <= 2 * pas:
+            resultat[-1] = (resultat[-1][0], t)
+        else:
+            resultat.append((t, t))
+    return [(d, f + pas) for d, f in resultat]
+
+
 def recuperer_actuel(cfg: Config, mimir, debut: float, fin: float) -> dict[str, dict[str, Serie]]:
     """Les séries récentes (pas fin), une requête par signal."""
     series = {}

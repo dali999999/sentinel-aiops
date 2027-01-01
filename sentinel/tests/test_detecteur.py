@@ -1,7 +1,7 @@
 """Le détecteur sur des pannes simulées, calquées sur les incidents réels de l'étape 6."""
 from conftest import T0, bruit
 
-from sentinel.detecteur import Detecteur, ecart, recuperer, saturation
+from sentinel.detecteur import Detecteur, ecart, periodes, recuperer, saturation
 
 
 def derouler(cfg, mimir, debut, fin):
@@ -120,3 +120,9 @@ def test_l_habitude_vient_de_la_session_precedente(cfg, fausse_mimir):
     mimir = fausse_mimir({"latence": {"catalog": latence}})
     (a,) = premiers(derouler(cfg, mimir, T0 - 240, T0 + 300))
     assert a.service == "catalog" and a.confirmee <= T0 + 2 * cfg.pas_s
+
+
+def test_periodes_depuis_les_instants_d_anomalie():
+    points = [(t, 1.0) for t in (0, 60, 120, 180)] + [(t, 1.0) for t in (600, 660)]
+    assert periodes(points, 60) == [(0, 240), (600, 720)]
+    assert periodes([], 60) == []

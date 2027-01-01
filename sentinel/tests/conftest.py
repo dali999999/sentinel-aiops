@@ -17,7 +17,8 @@ class FausseMimir:
 
     def plage(self, requete, debut, fin, pas, etiquette):
         self.appels += 1
-        signal = ("memoire" if "container_memory" in requete else
+        signal = ("sentinel" if "sentinel_anomalie_active" in requete else  # sa mémoire, clé « signal:cible »
+                  "memoire" if "container_memory" in requete else
                   "latence" if "histogram_quantile" in requete else "erreurs")
         series = {}
         for service, f in self.fonctions.get(signal, {}).items():

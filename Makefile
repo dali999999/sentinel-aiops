@@ -169,6 +169,16 @@ seal-grafana: ## Génère le mot de passe admin de Grafana (une seule fois, hors
 >   | kubeseal --cert $(SEAL_CERT) --format yaml > k8s/observability/grafana-admin.sealed.yaml; \
 > echo "✅ k8s/observability/grafana-admin.sealed.yaml écrit (chiffré : peut aller dans Git)"
 
+GITHUB_APP_DIR := $(HOME)/.config/sentinel/github-app
+
+seal-github-app: ## Chiffre l'identité de la GitHub App de Sentinel (app-id, private-key.pem, hors Git)
+> @set -e; d=$(GITHUB_APP_DIR); \
+> [ -s $$d/app-id ] && [ -s $$d/private-key.pem ] || { echo "❌ Placez app-id et private-key.pem dans $$d"; exit 1; }; \
+> kubectl create secret generic sentinel-github -n sentinel --from-file=app-id=$$d/app-id \
+>   --from-file=private-key.pem=$$d/private-key.pem --dry-run=client -o yaml \
+>   | kubeseal --cert $(SEAL_CERT) --format yaml > sentinel/deploy/github.sealed.yaml; \
+> echo "✅ sentinel/deploy/github.sealed.yaml écrit (chiffré : peut aller dans Git)"
+
 grafana-password: ## Affiche le mot de passe admin de Grafana (utilisateur : admin)
 > @cat $(GRAFANA_PWD); echo
 

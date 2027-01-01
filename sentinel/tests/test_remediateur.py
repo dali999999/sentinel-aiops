@@ -33,7 +33,7 @@ def agir(cfg):
 def test_la_configuration_de_la_boutique(cfg):
     assert cfg.remediation_mode == "agir" and cfg.remediation_confiance == "élevée"
     assert set(cfg.remediation_redemarrer) == {"frontend", "orders", "catalog", "payment"}
-    assert cfg.remediation_revert is False
+    assert cfg.remediation_revert is True and cfg.remediation_github_app == "/var/run/secrets/sentinel-github"
     assert (cfg.remediation_delai_service_s, cfg.remediation_max_par_heure) == (900, 3)
 
 
@@ -68,7 +68,28 @@ def test_jamais_au_demarrage_du_cluster(agir):
 def test_liste_blanche(agir):
     r = Remediateur(agir, FausseKube())
     assert not r.decider(incident(plan=("redemarrer", "postgres")), T).executer
-    assert not r.decider(incident(plan=("revert", "f2705ca00")), T).executer  # revert désactivé
+    d = r.decider(incident(plan=("revert", "f2705ca00")), T)
+    assert not d.executer and "GitHub App absente" in d.raison  # revert permis, mais pas d'identité GitHub
+    sans = Remediateur(dataclasses.replace(agir, remediation_revert=False), FausseKube(), github=object())
+    assert "liste blanche" in sans.decider(incident(plan=("revert", "f2705ca00")), T).raison
+
+
+class FausseApp:
+    def __init__(self):
+        self.prs = []
+
+    def ouvrir_pr_de_revert(self, sha, explication):
+        self.prs.append((sha, explication))
+        return "https://github.com/x/y/pull/99"
+
+
+def test_revert_par_pr_sans_jamais_fusionner(agir):
+    app, kube = FausseApp(), FausseKube()
+    r = Remediateur(agir, kube, github=app)
+    d = r.decider(incident(plan=("revert", "f2705ca00")), T)
+    assert d.executer
+    assert r.executer(d, 7, T, "cause payment") == "https://github.com/x/y/pull/99"
+    assert app.prs == [("f2705ca00", "incident n°7 : cause payment")] and kube.patchs == []
 
 
 def test_pas_deux_fois_le_meme_service_en_15_min(agir):
