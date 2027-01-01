@@ -60,7 +60,7 @@ def test_un_seul_incident_sa_cause_puis_sa_cloture(cfg, fausse_mimir):
     assert set(ouvert["services"]) == {"catalog", "frontend", "orders"}
     assert any("Database connection pool exhausted" in i for i in ouvert["indices"])
     clos = next(l for l in lignes if l["evenement"] == "incident_clos")
-    assert 300 <= clos["duree_s"] <= 360 and not moteur.ouverts
+    assert 300 <= clos["duree_s"] <= 360 and not moteur.ouverts  # durée : jusqu'à la fin des anomalies
     assert "sentinel_incidents_total 1" in moteur.metriques()
 
 
@@ -123,3 +123,17 @@ def test_une_anomalie_de_30_s_n_est_pas_un_incident(cfg, fausse_mimir):
     assert "anomalie_passagere" in evenements
     assert "incident_ouvert" not in evenements and "incident_clos" not in evenements
     assert "sentinel_incidents_total 0" in moteur.metriques()
+
+
+def test_une_rechute_pendant_la_reparation_reste_le_meme_incident(cfg, fausse_mimir):
+    """Constaté le 01/01 : pendant le redémarrage de payment, l'erreur est revenue 30 s -> 2e incident."""
+    def erreurs(t):
+        return 0.15 if T0 <= t < T0 + 120 or T0 + 165 <= t < T0 + 200 else 0.0
+    mimir = fausse_mimir({"erreurs": {"payment": erreurs}})
+    sortie, horloge = io.StringIO(), Horloge(T0 - 60)
+    moteur = Moteur(cfg, mimir, sortie=sortie, horloge=horloge)
+    while horloge.t <= T0 + 600:
+        moteur.cycle()
+        horloge.t += cfg.pas_s
+    evenements = [json.loads(l)["evenement"] for l in sortie.getvalue().splitlines()]
+    assert evenements.count("incident_ouvert") == 1 and evenements.count("incident_clos") == 1

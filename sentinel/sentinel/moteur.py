@@ -7,7 +7,9 @@ Toutes les 15 s :
   3. 45 s après l'ouverture (le temps que les services voisins réagissent aussi),
      le corrélateur lit les logs (Loki) et les changements (Argo CD, Kubernetes, GitHub)
      et désigne la cause ; il recommence si de nouvelles anomalies arrivent ;
-  4. l'incident est clos quand toutes ses anomalies sont terminées.
+  4. l'incident est clos après 2 min sans aucune anomalie : pendant le redémarrage d'un
+     service, l'ancien pod sert encore quelques secondes, et l'erreur « rechute » ;
+     ce doit rester le même incident, pas un nouveau.
      Si elles se terminent avant même l'analyse (moins de 45 s), ce n'était pas un
      incident mais une anomalie passagère (ex. le redémarrage des pods pendant un
      déploiement) : elle est journalisée, sans cause ni action proposée.
@@ -29,6 +31,7 @@ from .detecteur import Anomalie, Detecteur, Donnees, recuperer_actuel, recuperer
 from .logs import hors_periodes, indices
 
 RATTACHEMENT_S = 300  # une anomalie qui arrive dans les 5 min rejoint l'incident ouvert
+CALME_AVANT_CLOTURE_S = 120  # 2 min sans anomalie avant de clore : une rechute reste le même incident
 ATTENTE_ANALYSE_S = 45  # on laisse les services voisins réagir avant d'analyser
 REFERENCE_TOUTES_S = 300  # l'habitude change lentement : relue toutes les 5 min
 
@@ -41,6 +44,7 @@ class IncidentOuvert:
     analyse: Incident | None = None
     analyse_a: float = 0.0  # instant de la dernière analyse
     a_reanalyser: bool = True
+    calme_depuis: float | None = None  # instant où la dernière anomalie s'est terminée
 
     @property
     def services(self) -> set[str]:
@@ -111,16 +115,22 @@ class Moteur:
             else:
                 self.publier("anomalie_terminee", signal=a.signal, cible=a.service, message=a.message)
         for inc in list(self.ouverts):
-            if inc.actives and inc.a_reanalyser and t - inc.ouvert >= ATTENTE_ANALYSE_S:
-                self._analyser(inc, t)
-            if not inc.actives:
-                self._clore(inc, t)
+            if inc.actives:
+                inc.calme_depuis = None
+                if inc.a_reanalyser and t - inc.ouvert >= ATTENTE_ANALYSE_S:
+                    self._analyser(inc, t)
+            elif inc.analyse is None:
+                self._clore(inc, t)  # terminée avant l'analyse : anomalie passagère
+            else:
+                inc.calme_depuis = inc.calme_depuis or t
+                if t - inc.calme_depuis >= CALME_AVANT_CLOTURE_S:
+                    self._clore(inc, t)
         self.stats["dernier_cycle"] = t
 
     def _rattacher(self, a: Anomalie, t: float) -> None:
         self.publier("anomalie", "WARNING", signal=a.signal, cible=a.service, message=a.message)
         for inc in self.ouverts:
-            proche = t - inc.ouvert <= RATTACHEMENT_S
+            proche = t - inc.ouvert <= RATTACHEMENT_S or inc.calme_depuis is not None
             relie = any(a.service == s or a.service in voisins(self.cfg, s) for s in inc.services)
             if proche or relie:
                 inc.anomalies.append(a)
@@ -160,12 +170,13 @@ class Moteur:
 
     def _clore(self, inc: IncidentOuvert, t: float) -> None:
         self.ouverts.remove(inc)
-        self.passes = [p for p in self.passes if t - p[1] < 2 * 3600] + [(inc.ouvert, t)]
+        self.passes = [p for p in self.passes if t - p[1] < 2 * 3600] + [(inc.ouvert, inc.calme_depuis or t)]
         if inc.analyse is None:
             self.publier("anomalie_passagere", services=sorted(inc.services), duree_s=round(t - inc.ouvert),
                          anomalies=[a.message for a in inc.anomalies])
             return
-        self.publier("incident_clos", incident=self._resume(inc), duree_s=round(t - inc.ouvert))
+        fin = inc.calme_depuis or t
+        self.publier("incident_clos", incident=self._resume(inc), duree_s=round(fin - inc.ouvert))
 
     # ------------------------------------------------------------ métriques (format Prometheus)
     def metriques(self) -> str:
