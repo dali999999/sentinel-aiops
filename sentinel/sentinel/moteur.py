@@ -131,7 +131,8 @@ class Moteur:
                 inc.calme_depuis = None
                 if inc.a_reanalyser and t - inc.ouvert >= ATTENTE_ANALYSE_S:
                     self._analyser(inc, t)
-                if (inc.reparation == "en vérification"
+                cible_malade = any(x.service == inc.decision.cible for x in inc.actives) if inc.decision else False
+                if (inc.reparation == "en vérification" and cible_malade
                         and t - inc.action_a >= self.cfg.remediation_verification_s):
                     inc.reparation = "inefficace"
                     self._compter(inc.decision.type, "inefficace")
@@ -149,7 +150,16 @@ class Moteur:
     def _rattacher(self, a: Anomalie, t: float) -> None:
         self.publier("anomalie", "WARNING", signal=a.signal, cible=a.service, message=a.message)
         for inc in self.ouverts:
-            proche = t - inc.ouvert <= RATTACHEMENT_S or inc.calme_depuis is not None
+            if inc.calme_depuis is not None:
+                # Incident au calme, en attente de clôture : seule une RECHUTE d'un de ses
+                # services le rejoint. Une panne ailleurs est un nouvel incident (constaté le
+                # 01/01 : S2 sur catalog, arrivée pendant le calme de S1, avait été fusionnée).
+                if a.service in inc.services:
+                    inc.anomalies.append(a)
+                    inc.a_reanalyser = True
+                    return
+                continue
+            proche = t - inc.ouvert <= RATTACHEMENT_S
             relie = any(a.service == s or a.service in voisins(self.cfg, s) for s in inc.services)
             if proche or relie:
                 inc.anomalies.append(a)
