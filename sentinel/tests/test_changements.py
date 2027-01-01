@@ -26,8 +26,10 @@ def application(*historique):
             "status": {"history": [{"id": i, "revision": r, "deployedAt": d} for i, (r, d) in enumerate(historique)]}}
 
 
-def rs(service, cree, revision, redemarre=None):
+def rs(service, cree, revision, redemarre=None, incident=None):
     annotations = {"kubectl.kubernetes.io/restartedAt": redemarre} if redemarre else {}
+    if incident:
+        annotations["sentinel-aiops/incident"] = incident
     return {"metadata": {"name": f"{service}-x", "creationTimestamp": cree,
                          "annotations": {"deployment.kubernetes.io/revision": revision},
                          "ownerReferences": [{"kind": "Deployment", "name": service}]},
@@ -96,3 +98,8 @@ def test_un_revert_est_reconnu(cfg):
                                       "commits": [("fc7a2da", 'Revert "config(orders): nouvelle adresse" (#34)')]}})
     _, revert = depuis_argocd(application(("a", "2027-01-01T00:00:00Z"), ("b", "2027-01-01T01:44:42Z")), github, cfg)
     assert revert.est_un_revert
+
+
+def test_un_redemarrage_par_sentinel_est_reconnu(cfg):
+    (c,) = depuis_replicasets([rs("payment", "2027-01-01T03:02:40Z", "4", "2027-01-01T03:02:39Z", incident="3")], cfg)
+    assert c.type == "redemarrage" and "par Sentinel (incident n°3)" in c.resume

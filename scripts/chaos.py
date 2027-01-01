@@ -3,6 +3,7 @@
 
     python3 scripts/chaos.py incident               panne tirée au hasard, scénario caché
     python3 scripts/chaos.py incident --scenario S2 panne choisie (pour tester)
+    python3 scripts/chaos.py incident --auto        personne ne tape « réparé » : mesure avec Sentinel
     python3 scripts/chaos.py etat                   interrupteurs de panne et alertes en cours
     python3 scripts/chaos.py annuler                remet tous les interrupteurs à zéro
 
@@ -89,6 +90,13 @@ def debut_retablissement(points: list[tuple[float, bool]], apres: float, duree: 
         if debut is not None and t - debut >= duree:
             return debut
     return None
+
+
+def retablissement_auto(points: list[tuple[float, bool]], duree: float) -> float | None:
+    """Mode automatique : le retour à la normale ne compte qu'APRÈS une première mesure malade
+    (juste après l'injection, les moyennes sur 30 s n'ont pas encore vu la panne)."""
+    malade = next((t for t, sain_ in sorted(points) if not sain_), None)
+    return None if malade is None else debut_retablissement(points, malade, duree)
 
 
 def inserer_s5(texte: str) -> str:
@@ -393,9 +401,20 @@ def incident(args) -> None:
         if scenario == "S3":
             threading.Thread(target=reinjecter_fuite, daemon=True).start()
 
-        print("Enquêtez dans Grafana, réparez, puis tapez « réparé » (ou « abandon »).")
         t2 = t3 = None
-        while t3 is None:
+        if args.auto:
+            print(f"🤖 Mode automatique : personne ne répare à la main (limite : {args.limite} min).", flush=True)
+            points, limite = [], time.time() + args.limite * 60
+            while t3 is None and time.time() < limite:
+                try:
+                    points.append((c.maintenant(), sain(c, scenario)))
+                except Exception:
+                    points.append((c.maintenant(), False))
+                t3 = retablissement_auto(points, SAIN_DUREE_S)
+                time.sleep(10)
+        else:
+            print("Enquêtez dans Grafana, réparez, puis tapez « réparé » (ou « abandon »).")
+        while t3 is None and not args.auto:
             reponse = input("> ").strip().lower()
             if reponse == "abandon":
                 break
@@ -466,11 +485,16 @@ def main() -> None:
     i = sous.add_parser("incident", help="provoque une panne et mesure MTTD / MTTR")
     i.add_argument("--scenario", choices=sorted(SCENARIOS), help="choisir la panne (sinon : au hasard, cachée)")
     i.add_argument("--revele", action="store_true", help="annoncer la panne tirée au hasard")
-    i.add_argument("--mode", default="sans-sentinel", help="étiquette de la mesure (défaut : sans-sentinel)")
+    i.add_argument("--mode", help="étiquette de la mesure (défaut : sans-sentinel, ou avec-sentinel si --auto)")
+    i.add_argument("--auto", action="store_true",
+                   help="mesure sans intervention humaine : Sentinel doit réparer seul")
+    i.add_argument("--limite", type=int, default=30, help="minutes avant d'abandonner, en mode --auto")
     i.set_defaults(fonction=incident)
     sous.add_parser("etat", help="pannes et alertes en cours").set_defaults(fonction=afficher_etat)
     sous.add_parser("annuler", help="remet tous les interrupteurs à zéro").set_defaults(fonction=annuler)
     args = p.parse_args()
+    if args.commande == "incident" and not args.mode:
+        args.mode = "avec-sentinel" if args.auto else "sans-sentinel"
     args.fonction(args)
 
 

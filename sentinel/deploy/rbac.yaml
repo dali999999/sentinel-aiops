@@ -1,5 +1,5 @@
-# Les droits de Sentinel : LECTURE SEULE, et seulement ce dont il a besoin.
-# (Le droit de redémarrer viendra avec le remédiateur, limité aux Deployments de shop.)
+# Les droits de Sentinel : la lecture de ce dont il a besoin, et UN SEUL droit d'écriture :
+# redémarrer les 4 services de la boutique (jamais postgres, jamais un autre namespace).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -19,6 +19,11 @@ rules:
   - apiGroups: [apps]
     resources: [replicasets, deployments]
     verbs: [get, list]
+  # Le remédiateur : « kubectl rollout restart » = un patch de l'annotation restartedAt
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [frontend, orders, catalog, payment]
+    verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
