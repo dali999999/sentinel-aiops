@@ -50,5 +50,5 @@ def test_github_compare_et_cache(serveur):
     gh = GitHub("moi/depot", jeton="", api=serveur)
     d = gh.comparer("aaa", "bbb")
     gh.comparer("aaa", "bbb")
-    assert d == {"fichiers": ["k8s/shop/base/orders.yaml"], "commits": [("f2705ca", "config(orders): port")]}
+    assert d == {"fichiers": ["k8s/shop/base/orders.yaml"], "commits": [("f2705ca0123", "config(orders): port")]}
     assert _Serveur.vus == [("/repos/moi/depot/compare/aaa...bbb", None)]  # une seule requête

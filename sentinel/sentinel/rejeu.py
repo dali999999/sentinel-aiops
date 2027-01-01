@@ -26,6 +26,7 @@ class Resultat:
     fausses_alarmes: list[Anomalie]
     incident_precedent: list[Anomalie]
     trace: list[Constat] = field(default_factory=list)
+    anomalies: list[Anomalie] = field(default_factory=list)  # toutes celles confirmées après t0
 
 
 def rejouer(cfg: Config, mimir, debut: float, fin: float, trace: str | None = None):
@@ -61,7 +62,7 @@ def rejouer_incident(cfg: Config, mimir, incident: dict, journal: list[dict] = (
         mttd_sentinel=round(premiere.confirmee - t0) if premiere else None, premiere=premiere,
         fausses_alarmes=[a for a in avant if not pendant_un_autre(a)],
         incident_precedent=[a for a in avant if pendant_un_autre(a)],
-        trace=[c for c in jugements if c.t >= t0 - AVANT_S],
+        trace=[c for c in jugements if c.t >= t0 - AVANT_S], anomalies=apres,
     )
 
 

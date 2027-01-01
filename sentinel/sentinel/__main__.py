@@ -16,6 +16,7 @@ from datetime import datetime
 from . import config as configuration
 from .detecteur import Detecteur, Donnees, recuperer_actuel, recuperer_reference
 from .changements import avant, collecter
+from .correlateur import correler
 from .github import GitHub
 from .kube import Kube
 from .logs import Loki, indices
@@ -43,6 +44,8 @@ def commande_rejeu(args, cfg) -> None:
     if not incidents:
         sys.exit(f"Aucun incident « {args.mode} » rétabli dans {args.journal}")
     print(f"{'Scénario':<9}{'MTTD alertes':<15}{'MTTD Sentinel':<15}Premier signal")
+    if args.incident:
+        args.logs = args.changements = True
     loki = Loki(args.loki or cfg.loki) if args.logs else None
     changements = (collecter(cfg, Kube.depuis(args.kube or cfg.kubernetes), GitHub(cfg.depot))
                    if args.changements else [])
@@ -56,6 +59,9 @@ def commande_rejeu(args, cfg) -> None:
             print(f"{'':<9}⚠️  fausse alarme à {_heure(a.confirmee)} (avant la panne) : {a.message}")
         for a in r.incident_precedent:
             print(f"{'':<9}↩︎  {_heure(a.confirmee)}, fin de l'incident précédent : {a.message}")
+        if args.incident:
+            afficher_incident(cfg, r, indices_de_l_incident(cfg, loki, inc), changements)
+            continue
         for c in avant(changements, inc["t0"], cfg.changements_fenetre_s, apres_s=60):
             print(f"{'':<9}🔧 {_heure(c.t)} ({_duree(inc['t0'] - c.t)} avant) {c.resume}"
                   f" → concerne : {', '.join(c.services)}")
@@ -66,6 +72,24 @@ def commande_rejeu(args, cfg) -> None:
             score = f"score {c.score:5.1f}" if c.score is not None else ""
             print(f"{'':<9}{_heure(c.t)} {'🔴' if c.anormal else '·'} {score} {c.message}")
     print(f"\nFausses alarmes dans les 10 min précédant les pannes : {fausses}")
+
+
+def afficher_incident(cfg, r, indices, changements) -> None:
+    """Le rapport du corrélateur : les anomalies des 5 premières minutes, les logs, les changements."""
+    if not r.premiere:
+        print(f"{'':<9}(aucune anomalie : pas d'incident)")
+        return
+    fenetre = r.premiere.confirmee + 300
+    anomalies = [a for a in r.anomalies if r.premiere.confirmee <= a.confirmee <= fenetre]
+    inc = correler(cfg, anomalies, indices, changements)
+    marge = " " * 9
+    print(f"{marge}🧭 Cause la plus probable : {inc.cause.service} (confiance {inc.confiance})"
+          + (f"  [contexte : {inc.contexte}]" if inc.contexte else ""))
+    for raison in inc.cause.raisons:
+        print(f"{marge}     {raison}")
+    for autre in inc.autres[:2]:
+        print(f"{marge}   ensuite : {autre.service} ({autre.score:+g})")
+    print(f"{marge}🛠  Action suggérée : {inc.action}")
 
 
 def indices_de_l_incident(cfg, loki, incident):
@@ -113,6 +137,8 @@ def main() -> None:
     r.add_argument("--changements", action="store_true",
                    help="afficher aussi les déploiements et redémarrages précédant la panne")
     r.add_argument("--kube", help="URL de l'API Kubernetes (ex. http://localhost:8001 avec kubectl proxy)")
+    r.add_argument("--incident", action="store_true",
+                   help="corréler anomalies, logs et changements en un incident, avec sa cause (implique --logs --changements)")
     r.add_argument("--trace", metavar="SIGNAL:SERVICE",
                    help="afficher chaque jugement d'un signal (ex. latence:orders), pour régler la sensibilité")
     r.set_defaults(fonction=commande_rejeu)

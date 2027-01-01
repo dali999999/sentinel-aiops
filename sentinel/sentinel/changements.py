@@ -20,6 +20,12 @@ class Changement:
     resume: str
     revision: str = ""
     fichiers: tuple[str, ...] = ()
+    commits: tuple[tuple[str, str], ...] = ()  # (sha, titre) des commits qui concernent les services
+
+    @property
+    def est_un_revert(self) -> bool:
+        """Un revert restaure un état déjà connu : c'est en général une réparation, pas une cause."""
+        return bool(self.commits) and all(titre.startswith("Revert ") for _, titre in self.commits)
 
 
 def date_iso(texte: str) -> float:
@@ -47,9 +53,16 @@ def depuis_argocd(application: dict, github, cfg: Config) -> list[Changement]:
         touches = services_touches(diff["fichiers"], cfg)
         if not touches:
             continue  # rien qui concerne les services surveillés
-        titres = " ; ".join(f"« {titre} » ({sha})" for sha, titre in diff["commits"][-3:])
+        commits = diff["commits"]
+        if len(commits) > 1:
+            # Argo CD déploie d'un coup tout ce qui s'est accumulé : on ne garde que les
+            # commits qui touchent vraiment un service (S5 : 3 commits, un seul coupable)
+            commits = [(sha, titre) for sha, titre in commits
+                       if services_touches(github.fichiers_du_commit(sha), cfg)] or commits
+        titres = " ; ".join(f"« {titre} » ({sha[:7]})" for sha, titre in commits[-3:])
         resultat.append(Changement(t, "deploiement", touches, f"Argo CD a déployé {titres}", revision,
-                                   tuple(f for f in diff["fichiers"] if services_touches([f], cfg))))
+                                   tuple(f for f in diff["fichiers"] if services_touches([f], cfg)),
+                                   tuple(commits)))
     return resultat
 
 
